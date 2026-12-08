@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>Validatarr</title>
+  <script src="/static/vendor/htmx.min.js"></script>
+</head>
+<!--
+  Thin-slice GUI per docs/design/testing-ci.md's "First prototype's
+  scope" — just enough to start a job and watch it finish, not the
+  full editable held-files/track-plan views from docs/design/
+  architecture.md yet. The local token is embedded here (not fetched
+  separately) so htmx attaches it to every request automatically —
+  docs/design/security.md.
+-->
+<body hx-headers='{"X-Validatarr-Token": "{{ local_token }}"}'>
+  <h1>Validatarr</h1>
+
+  <section>
+    <h2>Jobs</h2>
+    <div id="jobs" hx-get="/gui/jobs" hx-trigger="load, every 2s" hx-swap="innerHTML">
+      Loading…
+    </div>
+  </section>
+</body>
+</html>

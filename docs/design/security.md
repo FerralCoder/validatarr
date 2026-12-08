@@ -1,0 +1,96 @@
+# Security
+
+What needs protection in this system, and what's decided for each.
+
+## 1. Shared local token (the real decision here)
+
+Binding the engine to `127.0.0.1` only protects against *remote* access —
+it does nothing against another local process on the same machine, or
+against a malicious webpage open in an unrelated browser tab. A page's
+JavaScript can't read a cross-origin response, but it can still *send* a
+state-changing request and have it acted on — the classic CSRF pattern,
+which applies to a local API exactly as it would to a remote one. "It's
+just localhost" is not, by itself, a security boundary.
+
+**Decided**: every engine API call must include a shared local token.
+
+- **Generation**: a random token (`secrets.token_urlsafe(32)` or
+  equivalent — stdlib, no new dependency), created once on first run if
+  not already present, stored in `~/.validatarr/config.json` alongside
+  the other engine settings (`engine.local_token`, next to `engine.port`
+  — see `user/configuration.md`).
+- **Enforcement scope: every *data* route, with two narrow, deliberate
+  exceptions** (refined during actual implementation — the original
+  "no exceptions at all" statement didn't account for how a browser
+  bootstraps the token in the first place):
+  - `GET /` — serves the page shell with the token embedded in it, and
+    has to be reachable before the browser has ever seen that token, or
+    nothing could load at all. Safe because the browser's same-origin
+    policy stops a cross-origin page's JavaScript from *reading* this
+    response, even though the request itself can be sent — the token
+    can't actually be exfiltrated this way, as long as this app never
+    adds a permissive `Access-Control-Allow-Origin` header (it doesn't,
+    and that absence is itself tested for, not just assumed).
+  - `GET /static/*` — the vendored htmx.min.js has to load via a plain
+    `<script src=...>` tag before htmx exists to attach the token
+    header to anything. A public, non-sensitive asset file.
+
+  Every other route — the whole `/api/*` surface and any GUI route that
+  returns real data (e.g. the job list fragment) — stays behind the
+  token with no exception. A read endpoint can still leak information
+  about the library to an unauthenticated cross-origin request (simple
+  `GET`s don't even need a CORS preflight), so the token still applies
+  there.
+- **How the GUI gets it**: the engine serves its own HTML, so it can
+  embed the token directly into the page it renders (e.g. an
+  `hx-headers` attribute on `<body>`, so htmx attaches it to every
+  request automatically without per-call JS).
+- **How the MCP server gets it**: it already needs to read
+  `~/.validatarr/config.json` for one bootstrap fact (`engine.port`, to
+  know where to connect at all) — reading `engine.local_token` from the
+  same file at the same time is a minimal, already-justified extension,
+  not a new category of access. The MCP server still never sees the real
+  Sonarr/Radarr/Jellyfin API keys — those stay engine-side only, per the
+  passthrough design in `engine-design.md`.
+- **Defense in depth**: also check the request's `Origin`/`Referer`
+  header server-side and reject anything that doesn't match the engine's
+  own origin, independent of the token check.
+- **Rotation**: natural follow-on from the already-decided Settings page
+  pattern (reachable anytime, not just first-run) — regenerating the
+  token can be another action available there, the same way rotating a
+  Sonarr/Radarr/Jellyfin API key is. Not designed in detail yet, just
+  noted as the obvious place it belongs.
+
+## 2. Subprocess argument handling for ffmpeg/ffprobe
+
+Not hypothetical — we hit a version of this exact bug class ourselves
+earlier in this project, when PowerShell interpreted `[tvdbid-72108]` in
+a real filename as a wildcard pattern. The same risk applies to any
+shell-interpreted subprocess invocation: a filename with brackets,
+spaces, or shell metacharacters can behave unexpectedly, or worse.
+
+**Decided (standing rule)**: `ffmpeg`/`ffprobe` are always invoked via
+`subprocess` with an explicit argument list. Never `shell=True`, never a
+string-concatenated command line.
+
+## 3. Config file permissions
+
+`~/.validatarr/config.json` holds real API keys. **Decided**: rely on the
+default NTFS permissions of the user's own profile directory (readable
+only by that user and admins) rather than having the engine set an
+explicit restrictive ACL itself — the default is already good enough for
+a single-user config file in a user's own home directory, and adding
+custom ACL-setting code is complexity without a real gap to close.
+
+## 4. Supply chain
+
+Already handled — see `.github/dependabot.yml` and `code-structure.md`'s
+"Dependency pinning and update tracking" section.
+
+## 5. Code-signing the packaged `.exe`
+
+Not urgent for personal use — an unsigned exe just means a Windows
+SmartScreen "unrecognized publisher" prompt once. Worth revisiting if
+this repo ever becomes something other people download and run, since an
+unsigned binary is a much bigger trust question for a stranger than for
+the person who built it. Noted for later, not decided now.

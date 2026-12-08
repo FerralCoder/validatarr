@@ -1,0 +1,15 @@
+{% if jobs %}
+<table>
+  <tr><th>Folder</th><th>Status</th><th>Progress (files)</th><th>Progress (bytes)</th></tr>
+  {% for job in jobs %}
+  <tr>
+    <td>{{ job.folder }}</td>
+    <td>{{ job.status }}</td>
+    <td>{{ job.progress.files.complete }}/{{ job.progress.files.total }} ({{ job.progress.files.pct }}%)</td>
+    <td>{{ job.progress.bytes.pct }}%</td>
+  </tr>
+  {% endfor %}
+</table>
+{% else %}
+<p>No jobs yet.</p>
+{% endif %}

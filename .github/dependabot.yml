@@ -1,0 +1,26 @@
+version: 2
+updates:
+  # Python dependencies (FastAPI, uvicorn, psutil, httpx, etc.) — see
+  # docs/design/code-structure.md. Tracks requirements.txt/pyproject.toml
+  # once they exist; nothing to do here until they're added.
+  - package-ecosystem: "pip"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+
+  # htmx, pinned via package.json for Dependabot coverage — see
+  # docs/design/code-structure.md's "Dependency pinning and update
+  # tracking" section for why a vendored static file needs this.
+  - package-ecosystem: "npm"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+
+  # Any GitHub Actions workflows added later (e.g. building/testing the
+  # engine, packaging the .exe) get their pinned action versions
+  # (actions/checkout@vN, etc.) tracked the same way. Nothing to do here
+  # until workflows exist under .github/workflows/.
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "weekly"

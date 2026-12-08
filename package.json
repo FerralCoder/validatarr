@@ -1,0 +1,9 @@
+{
+  "name": "validatarr-gui-assets",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Pins htmx as a real npm dependency purely so Dependabot tracks it (see docs/design/code-structure.md). Nothing here is bundled or built with npm at runtime.",
+  "dependencies": {
+    "htmx.org": "2.0.11"
+  }
+}

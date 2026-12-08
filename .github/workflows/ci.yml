@@ -1,0 +1,60 @@
+name: CI
+
+# docs/design/testing-ci.md: lint + tests run on every push/PR, on both
+# platforms from day one (not Windows-only) to enforce the cross-platform
+# goal in docs/design/architecture.md continuously rather than discover
+# a Windows-only assumption only once real Linux testing begins later.
+# Building the packaged .exe is a separate, on-demand/release workflow,
+# not run here on every commit.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      # ffmpeg/ffprobe with libx265 are needed for the real (synthetic
+      # fixture) integration tests in pass_runner's test suite — see
+      # docs/design/testing-ci.md's fixture policy.
+      - name: Install ffmpeg (Linux)
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y ffmpeg
+
+      - name: Install ffmpeg (Windows)
+        if: runner.os == 'Windows'
+        run: choco install ffmpeg -y
+
+      - name: Install Python dependencies
+        run: pip install -e ".[dev]"
+
+      - name: Install npm dependencies (htmx pin, see code-structure.md)
+        run: npm install
+
+      - name: Vendor htmx into the engine's static assets
+        shell: bash
+        run: |
+          mkdir -p validatarr/engine/gui/static/vendor
+          cp node_modules/htmx.org/dist/htmx.min.js validatarr/engine/gui/static/vendor/htmx.min.js
+
+      - name: Lint
+        run: ruff check validatarr tests
+
+      - name: Test
+        run: pytest -v

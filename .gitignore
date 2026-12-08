@@ -1,0 +1,23 @@
+# Everything specific to the owner lives here, never commit it
+local/
+CLAUDE.local.md
+*.local.*
+.env
+.env.*
+
+# Node: htmx is vendored as a real file under validatarr/engine/gui/static/
+# vendor/ (committed); node_modules/ itself is just the pin mechanism for
+# Dependabot and never needs to be committed.
+node_modules/
+
+# Python build/test artifacts
+__pycache__/
+*.pyc
+.pytest_cache/
+.ruff_cache/
+*.egg-info/
+build/
+dist/
+.venv/
+venv/
+
