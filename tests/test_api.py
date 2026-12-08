@@ -70,10 +70,11 @@ def test_config_response_never_includes_real_secrets(tmp_path: Path) -> None:
 
 
 def test_create_and_get_job(app_and_client: TestClient) -> None:
-    payload = {
-        "folder": "/media/TV/ShowA",
-        "entries": [{"path": "/media/TV/ShowA/ep1.mkv", "size": 1000, "mode": "check"}],
-    }
+    # A folder that doesn't exist on disk scans as empty — the engine
+    # builds the plan itself now, rather than taking caller-supplied
+    # entries (see test_create_job_scans_real_folder below for the case
+    # where the folder actually has files in it).
+    payload = {"folder": "/media/TV/ShowA"}
     created = app_and_client.post("/api/jobs", json=payload, headers=_auth_headers())
     assert created.status_code == 201
     job_id = created.json()["id"]
@@ -82,7 +83,40 @@ def test_create_and_get_job(app_and_client: TestClient) -> None:
     fetched = app_and_client.get(f"/api/jobs/{job_id}", headers=_auth_headers())
     assert fetched.status_code == 200
     assert fetched.json()["folder"] == "/media/TV/ShowA"
-    assert fetched.json()["progress"]["files"]["total"] == 1
+    assert fetched.json()["progress"]["files"]["total"] == 0
+
+
+def test_create_job_scans_real_folder(tmp_path: Path) -> None:
+    clip = tmp_path / "clip.mkv"
+    subprocess.run(  # noqa: S603
+        [
+            "ffmpeg",
+            "-y",
+            "-f",
+            "lavfi",
+            "-i",
+            "testsrc2=size=160x120:rate=24:duration=1",
+            "-c:v",
+            "libx264",
+            "-pix_fmt",
+            "yuv420p",
+            str(clip),
+        ],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    config = AppConfig(engine=EngineConfig(local_token="tok"))
+    app = create_app(config, base_dir=tmp_path / "state")
+    client = TestClient(app)
+    headers = {"X-Validatarr-Token": "tok"}
+
+    created = client.post("/api/jobs", json={"folder": str(tmp_path)}, headers=headers)
+    assert created.status_code == 201
+    body = created.json()
+    assert body["progress"]["files"]["total"] == 1
+    assert body["entries"][0]["path"] == str(clip)
+    assert body["entries"][0]["mode"] == "check"  # no tracks need dropping
 
 
 def test_get_unknown_job_is_404(app_and_client: TestClient) -> None:
@@ -91,7 +125,7 @@ def test_get_unknown_job_is_404(app_and_client: TestClient) -> None:
 
 
 def test_list_jobs_includes_created_jobs(app_and_client: TestClient) -> None:
-    payload = {"folder": "/media/x", "entries": []}
+    payload = {"folder": "/media/x"}
     app_and_client.post("/api/jobs", json=payload, headers=_auth_headers())
     app_and_client.post("/api/jobs", json=payload, headers=_auth_headers())
     response = app_and_client.get("/api/jobs", headers=_auth_headers())
@@ -448,9 +482,7 @@ def test_missing_origin_is_accepted(app_and_client: TestClient) -> None:
 
 
 def test_gui_jobs_fragment_renders_created_job(app_and_client: TestClient) -> None:
-    app_and_client.post(
-        "/api/jobs", json={"folder": "/media/x", "entries": []}, headers=_auth_headers()
-    )
+    app_and_client.post("/api/jobs", json={"folder": "/media/x"}, headers=_auth_headers())
     response = app_and_client.get("/gui/jobs", headers=_auth_headers())
     assert response.status_code == 200
     assert "/media/x" in response.text
@@ -487,14 +519,7 @@ def test_start_job_runs_to_completion_end_to_end(tmp_path: Path) -> None:
     client = TestClient(app)
     headers = {"X-Validatarr-Token": "tok"}
 
-    created = client.post(
-        "/api/jobs",
-        json={
-            "folder": str(tmp_path),
-            "entries": [{"path": str(clip), "size": clip.stat().st_size, "mode": "check"}],
-        },
-        headers=headers,
-    )
+    created = client.post("/api/jobs", json={"folder": str(tmp_path)}, headers=headers)
     job_id = created.json()["id"]
 
     client.post(f"/api/jobs/{job_id}/start", headers=headers)

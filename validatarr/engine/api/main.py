@@ -56,29 +56,18 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel
 
-from validatarr.engine import auth, state
+from validatarr.engine import auth, scan, state
 from validatarr.engine.config import AppConfig, save_config
 from validatarr.engine.job_queue import run_job
-from validatarr.engine.models import Job, JobStatus, Mode, PlanEntry
+from validatarr.engine.models import Job, JobStatus
 from validatarr.engine.sessions import SESSION_EXPIRY, LoginLockout, SessionStore
 
 _GUI_DIR = Path(__file__).parent.parent / "gui"
 _SESSION_COOKIE_NAME = "validatarr_session"
 
 
-class PlanEntryIn(BaseModel):
-    path: str
-    size: int
-    mode: Mode = Mode.CHECK
-    keep_audio: list[int] = []
-    keep_subs: list[int] = []
-    crf: int | None = None
-    preset: str | None = None
-
-
 class JobIn(BaseModel):
     folder: str
-    entries: list[PlanEntryIn]
 
 
 def _authenticated_dependency(config: AppConfig, session_store: SessionStore):
@@ -315,18 +304,9 @@ def create_app(
     @protected.post("/api/jobs", status_code=201)
     async def create_job(job_in: JobIn) -> dict:
         job = Job.new(folder=job_in.folder)
-        job.entries = [
-            PlanEntry(
-                path=e.path,
-                size=e.size,
-                mode=e.mode,
-                keep_audio=e.keep_audio,
-                keep_subs=e.keep_subs,
-                crf=e.crf,
-                preset=e.preset,
-            )
-            for e in job_in.entries
-        ]
+        job.entries = scan.build_plan(
+            job_in.folder, config, base_dir, ffprobe_path=ffprobe_path
+        )
         state.save_job(job, base_dir)
         return job.model_dump(mode="json")
 
