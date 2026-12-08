@@ -29,9 +29,17 @@ confirmed individually before running.
 ## What runs when
 
 - Lint (`ruff`) and unit tests run on every push/PR.
-- Building the actual `.exe` (PyInstaller) runs on-demand or on a release
-  tag only — not on every commit. The packaging step is slower and
-  unnecessary for most small changes.
+- Building the executable (PyInstaller) also runs on every push/PR, as
+  its own `build-exe` CI job gated on tests passing first — this
+  deliberately supersedes an earlier version of this decision ("only
+  on-demand/release tag"), since the packaging step breaking silently
+  until release time is worse than its extra CI time cost. Both
+  platforms' binaries are uploaded as workflow artifacts for every run.
+- A separate, manually-triggered (`workflow_dispatch`) release workflow
+  (`.github/workflows/release.yml`) builds both platforms again and
+  publishes them as attached binaries on a tagged GitHub Release — run
+  from the Actions tab only when actually cutting a release, not
+  automatically.
 
 ## CI platform matrix
 
