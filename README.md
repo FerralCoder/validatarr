@@ -76,16 +76,19 @@ binaries attached.
 
 ## What's a known stub, on purpose
 
-- `validatarr/mcp_server/main.py` — the actual MCP-protocol wiring. The
-  `mcp` package jumped to a 2.x major version since this was last
-  confidently known; rather than guess at a changed API, the tool
-  *logic* (`validatarr/mcp_server/tools.py`) is real and tested, and
-  only the protocol-framing glue is deferred.
-- The preview/confirm-token pattern from
+- ~~`validatarr/mcp_server/main.py` — the actual MCP-protocol wiring~~ —
+  resolved: wired against the real `mcp` 2.x package (`FastMCP` was
+  renamed to `mcp.server.mcpserver.MCPServer`; see that file's
+  docstring), not guessed at.
+- ~~The preview/confirm-token pattern from
   [`docs/design/mcp-tools.md`](docs/design/mcp-tools.md) isn't wired
-  into the engine API yet — `start_job` today is a direct call.
-- Folder-scan/plan-building (the "rescan procedure") isn't built —
-  `Job.entries` are expected to already exist when a job is created.
+  into the engine API~~ — resolved for the Sonarr/Radarr manual-import
+  write path (`validatarr/engine/manual_import.py`); `start_job` itself
+  still isn't token-gated, since starting a job the GUI already built
+  isn't a new write against external state the way an import is.
+- ~~Folder-scan/plan-building (the "rescan procedure") isn't built~~ —
+  resolved: `POST /api/jobs` takes just a folder and the engine builds
+  the plan itself (`validatarr/engine/scan.py`).
 - ~~A `StarletteDeprecationWarning` recommends `httpx2` over `httpx`~~ —
   resolved: the project now uses `httpx2` throughout (Pydantic's
   maintained fork, taken on after confirming its API and getting real
