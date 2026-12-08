@@ -565,3 +565,71 @@ def test_start_job_runs_to_completion_end_to_end(tmp_path: Path) -> None:
     assert final_status["status"] == "completed"
     assert final_status["entries"][0]["status"] == "checked"
     assert final_status["progress"]["files"]["pct"] == 100.0
+
+
+# --- Sonarr/Radarr manual import: preview/confirm --------------------
+
+
+def test_import_preview_without_sonarr_configured_is_400(app_and_client: TestClient) -> None:
+    response = app_and_client.post(
+        "/api/sonarr/import/preview", json={"folder": "/staging"}, headers=_auth_headers()
+    )
+    assert response.status_code == 400
+
+
+def test_import_preview_and_confirm_round_trip(tmp_path: Path) -> None:
+    call_log = []
+
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        call_log.append(request.url.path)
+        if request.url.path == "/api/v3/manualimport":
+            assert request.headers.get("x-api-key") == "sonarrkey"
+            return httpx2.Response(200, json=[{"path": "/staging/ep1.mkv"}])
+        if request.url.path == "/api/v3/command":
+            return httpx2.Response(200, json={"id": 1, "status": "completed"})
+        return httpx2.Response(200, json={"id": 1, "status": "completed"})
+
+    config = AppConfig(
+        engine=EngineConfig(local_token="tok"),
+        sonarr=ServiceConfig(url="http://host:8989", api_key="sonarrkey"),
+    )
+    app = create_app(
+        config,
+        base_dir=tmp_path,
+        sonarr_transport=httpx2.MockTransport(handler),
+    )
+    client = TestClient(app)
+    headers = {"X-Validatarr-Token": "tok"}
+
+    preview = client.post(
+        "/api/sonarr/import/preview", json={"folder": "/staging"}, headers=headers
+    )
+    assert preview.status_code == 200
+    body = preview.json()
+    assert body["files"] == [{"path": "/staging/ep1.mkv"}]
+    token = body["token"]
+
+    confirmed = client.post(
+        "/api/sonarr/import/confirm", json={"token": token}, headers=headers
+    )
+    assert confirmed.status_code == 200
+    assert confirmed.json()["status"] == "completed"
+
+
+def test_import_confirm_unknown_token_is_404(tmp_path: Path) -> None:
+    config = AppConfig(
+        engine=EngineConfig(local_token="tok"),
+        radarr=ServiceConfig(url="http://host:7878", api_key="radarrkey"),
+    )
+    app = create_app(
+        config,
+        base_dir=tmp_path,
+        radarr_transport=httpx2.MockTransport(lambda r: httpx2.Response(500)),
+    )
+    client = TestClient(app)
+    headers = {"X-Validatarr-Token": "tok"}
+
+    response = client.post(
+        "/api/radarr/import/confirm", json={"token": "bogus"}, headers=headers
+    )
+    assert response.status_code == 404

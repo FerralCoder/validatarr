@@ -55,5 +55,43 @@ class SonarrClient:
         response.raise_for_status()
         return [entry["path"] for entry in response.json()]
 
+    # --- manual import: the one write path this client exposes, via its
+    # own explicit methods rather than a generic write passthrough
+    # (engine-design.md's decision that writes need confirmable
+    # endpoints, not a generic proxy) ---------------------------------
+
+    async def manual_import_scan(self, folder: str) -> list[dict]:
+        """Scans a staging folder and proposes a match per file.
+
+        Never pass `seriesId` alongside `folder` — confirmed live
+        (docs/design/service-integration.md) that doing so makes Sonarr
+        scan the series' existing library folder instead of the given
+        staging folder, not just filter within it.
+        """
+        response = await self._client.get(
+            f"{self.base_url}/api/v3/manualimport",
+            headers=self._headers,
+            params={"folder": folder},
+        )
+        response.raise_for_status()
+        return response.json()
+
+    async def execute_manual_import(self, files: list[dict], import_mode: str = "move") -> dict:
+        """Executes a previously-scanned import. Returns the queued
+        command object (including its `id`, for get_command polling).
+        """
+        response = await self._client.post(
+            f"{self.base_url}/api/v3/command",
+            headers=self._headers,
+            json={"name": "ManualImport", "files": files, "importMode": import_mode},
+        )
+        response.raise_for_status()
+        return response.json()
+
+    async def get_command(self, command_id: int) -> dict:
+        response = await self.get(f"/api/v3/command/{command_id}")
+        response.raise_for_status()
+        return response.json()
+
     async def aclose(self) -> None:
         await self._client.aclose()

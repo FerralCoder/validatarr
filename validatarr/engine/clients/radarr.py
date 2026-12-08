@@ -42,5 +42,33 @@ class RadarrClient:
         response.raise_for_status()
         return [entry["path"] for entry in response.json()]
 
+    # --- manual import: same mechanics as Sonarr's, confirmed live ----
+    # (docs/design/service-integration.md) — see sonarr.py for the
+    # rationale behind these being explicit methods, not a generic
+    # write passthrough.
+
+    async def manual_import_scan(self, folder: str) -> list[dict]:
+        response = await self._client.get(
+            f"{self.base_url}/api/v3/manualimport",
+            headers=self._headers,
+            params={"folder": folder},
+        )
+        response.raise_for_status()
+        return response.json()
+
+    async def execute_manual_import(self, files: list[dict], import_mode: str = "move") -> dict:
+        response = await self._client.post(
+            f"{self.base_url}/api/v3/command",
+            headers=self._headers,
+            json={"name": "ManualImport", "files": files, "importMode": import_mode},
+        )
+        response.raise_for_status()
+        return response.json()
+
+    async def get_command(self, command_id: int) -> dict:
+        response = await self.get(f"/api/v3/command/{command_id}")
+        response.raise_for_status()
+        return response.json()
+
     async def aclose(self) -> None:
         await self._client.aclose()

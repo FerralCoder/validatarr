@@ -38,9 +38,13 @@ behalf of a hostile page, not against other kinds of clients.
 This is the thin-slice API layer per docs/design/testing-ci.md's "First
 prototype's scope": enough to actually start a job and watch it finish
 end to end, not the full route set sketched in docs/design/
-engine-design.md yet (folders CRUD, held files, the arr passthrough,
-SSE log streaming, and the preview/confirm-token pattern from
-docs/design/mcp-tools.md are none of them wired up here yet).
+engine-design.md yet (folders CRUD, held files, the arr read-only
+passthrough, and SSE log streaming are none of them wired up here
+yet). The one write operation that *is* wired up — Sonarr/Radarr
+manual import — follows the preview/confirm-token pattern from
+docs/design/mcp-tools.md rather than a generic passthrough, per
+engine-design.md's explicit call-out that writes need their own
+confirmable endpoints.
 """
 
 from __future__ import annotations
@@ -57,11 +61,11 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel
 
-from validatarr.engine import auth, scan, state
+from validatarr.engine import auth, manual_import, scan, state
 from validatarr.engine.clients.jellyfin import JellyfinClient
 from validatarr.engine.clients.radarr import RadarrClient
 from validatarr.engine.clients.sonarr import SonarrClient
-from validatarr.engine.config import AppConfig, save_config
+from validatarr.engine.config import AppConfig, ServiceConfig, save_config
 from validatarr.engine.job_queue import run_job
 from validatarr.engine.models import Job, JobStatus
 from validatarr.engine.sessions import SESSION_EXPIRY, LoginLockout, SessionStore
@@ -72,6 +76,15 @@ _SESSION_COOKIE_NAME = "validatarr_session"
 
 class JobIn(BaseModel):
     folder: str
+
+
+class ImportPreviewIn(BaseModel):
+    folder: str
+
+
+class ImportConfirmIn(BaseModel):
+    token: str
+    import_mode: str = "move"
 
 
 def _authenticated_dependency(config: AppConfig, session_store: SessionStore):
@@ -386,6 +399,43 @@ def create_app(
         job.status = JobStatus.CANCELLED
         state.save_job(job, base_dir)
         return {"cancelled": True}
+
+    # --- Sonarr/Radarr manual import: preview/confirm, never a generic
+    # write passthrough (engine-design.md). Identical route shape for
+    # both services (confirmed live: Radarr's manual-import path works
+    # the same way as Sonarr's — service-integration.md), registered
+    # once per service rather than duplicated inline.
+
+    def _register_import_routes(
+        prefix: str,
+        service_config: ServiceConfig,
+        client_cls: type[SonarrClient] | type[RadarrClient],
+        transport: httpx2.AsyncBaseTransport | None,
+    ) -> None:
+        @protected.post(f"/api/{prefix}/import/preview")
+        async def import_preview(payload: ImportPreviewIn) -> dict:
+            if not service_config.is_configured():
+                raise HTTPException(status_code=400, detail=f"{prefix} is not configured")
+            async with httpx2.AsyncClient(transport=transport) as http_client:
+                client = client_cls(service_config.url, service_config.api_key, http_client)
+                preview = await manual_import.preview_import(client, payload.folder)
+            return preview.model_dump(mode="json")
+
+        @protected.post(f"/api/{prefix}/import/confirm")
+        async def import_confirm(payload: ImportConfirmIn) -> dict:
+            if not service_config.is_configured():
+                raise HTTPException(status_code=400, detail=f"{prefix} is not configured")
+            async with httpx2.AsyncClient(transport=transport) as http_client:
+                client = client_cls(service_config.url, service_config.api_key, http_client)
+                try:
+                    return await manual_import.confirm_import(
+                        client, payload.token, import_mode=payload.import_mode
+                    )
+                except manual_import.ImportTokenError as exc:
+                    raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+    _register_import_routes("sonarr", config.sonarr, SonarrClient, sonarr_transport)
+    _register_import_routes("radarr", config.radarr, RadarrClient, radarr_transport)
 
     @protected.get("/gui/jobs", response_class=HTMLResponse)
     async def gui_jobs_fragment(request: Request) -> HTMLResponse:
