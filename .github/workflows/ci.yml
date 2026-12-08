@@ -85,11 +85,15 @@ jobs:
         os: [ubuntu-latest, windows-latest]
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v4
+      # v4 doesn't support this repo's SHA-256 object format (it
+      # inits its workspace as SHA-1 and fails to fetch with "mismatched
+      # algorithms: client sha1; server sha256") — v7 does, matching the
+      # test job above.
+      - uses: actions/checkout@v7
         with:
           ref: ${{ github.head_ref || github.ref_name }}
 
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
 
