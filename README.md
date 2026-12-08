@@ -35,19 +35,34 @@ explicitly via `engine.ffmpeg_path`/`engine.ffprobe_path` in
 
 ## Running the engine
 
-```python
-from validatarr.engine.api.main import create_app
-from validatarr.engine.config import load_or_initialize_config
-import uvicorn
-
-config = load_or_initialize_config()  # generates engine.local_token on first run
-app = create_app(config)
-uvicorn.run(app, host="127.0.0.1", port=config.engine.port)
+```bash
+.venv/bin/validatarr
+# or: .venv/bin/python -m validatarr.engine
 ```
 
 Then open `http://127.0.0.1:<port>/` — the page embeds the local token
 itself (see [`docs/design/security.md`](docs/design/security.md) for
 why that's safe), so no manual setup is needed to use the GUI.
+
+## Building the executable
+
+A standalone single-file executable (PyInstaller) is also available —
+no Python install needed to run it afterward:
+
+```bash
+.venv/bin/pip install -e ".[packaging]"
+packaging/build.sh      # Linux/WSL/macOS
+# or on native Windows:
+packaging\build.ps1
+```
+
+Produces `dist/validatarr` (or `dist/validatarr.exe` on Windows). This
+also builds automatically on every push/PR in CI (`build-exe` job in
+`.github/workflows/ci.yml`) so a packaging break is caught immediately,
+and a maintainer can manually trigger
+[`.github/workflows/release.yml`](.github/workflows/release.yml) from
+the Actions tab to publish a tagged GitHub Release with both platforms'
+binaries attached.
 
 ## What's a known stub, on purpose
 

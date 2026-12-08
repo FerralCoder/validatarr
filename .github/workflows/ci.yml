@@ -4,8 +4,11 @@ name: CI
 # platforms from day one (not Windows-only) to enforce the cross-platform
 # goal in docs/design/architecture.md continuously rather than discover
 # a Windows-only assumption only once real Linux testing begins later.
-# Building the packaged .exe is a separate, on-demand/release workflow,
-# not run here on every commit.
+# The packaged executable is also built on every push/PR (build-exe
+# below, gated on tests passing first) so a packaging break is caught
+# immediately rather than only at release time. See
+# .github/workflows/release.yml for the separate manually-triggered
+# workflow that publishes a tagged release with these binaries attached.
 
 on:
   push:
@@ -61,3 +64,31 @@ jobs:
 
       - name: Test
         run: pytest -v
+
+  build-exe:
+    needs: test
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install packaging dependencies
+        run: pip install -e ".[packaging]"
+
+      - name: Build executable
+        run: pyinstaller --noconfirm packaging/validatarr.spec
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: validatarr-${{ matrix.os }}
+          path: |
+            dist/validatarr
+            dist/validatarr.exe
+          if-no-files-found: ignore
