@@ -282,6 +282,12 @@ _CONTAINER_CHECKERS = {
 }
 _MP4_FAMILY_EXTENSIONS = {".mp4", ".m4v", ".mov"}
 
+# The set of container extensions this project knows how to check and
+# process at all — scan.py's folder walk uses this directly, so "can we
+# say anything about this file's header" and "will the scan ever look at
+# it" never drift apart.
+MEDIA_EXTENSIONS = frozenset(_CONTAINER_CHECKERS) | _MP4_FAMILY_EXTENSIONS
+
 _TAIL_CHECK_SIZE = 65536
 
 

@@ -16,6 +16,8 @@ from pathlib import Path
 
 from pydantic import BaseModel, Field
 
+from validatarr.engine.track_rules import TrackRulesConfig
+
 CONFIG_DIR_NAME = ".validatarr"
 CONFIG_FILE_NAME = "config.json"
 DEFAULT_ENGINE_PORT = 8787
@@ -57,6 +59,7 @@ class AppConfig(BaseModel):
     radarr: ServiceConfig = Field(default_factory=ServiceConfig)
     jellyfin: ServiceConfig = Field(default_factory=ServiceConfig)
     engine: EngineConfig = Field(default_factory=EngineConfig)
+    track_rules: TrackRulesConfig = Field(default_factory=TrackRulesConfig)
 
     def is_fully_configured(self) -> bool:
         """Whether the setup wizard's minimum has been met.

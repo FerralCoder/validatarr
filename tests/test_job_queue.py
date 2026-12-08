@@ -5,13 +5,22 @@ per the "thin slice" scope for this module (docs/design/testing-ci.md).
 from __future__ import annotations
 
 import subprocess
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
 
 from validatarr.engine import state
 from validatarr.engine.job_queue import run_job
-from validatarr.engine.models import Job, JobStatus, Mode, PlanEntry, PlanEntryStatus
+from validatarr.engine.models import (
+    HeldFile,
+    HeldFileStatus,
+    Job,
+    JobStatus,
+    Mode,
+    PlanEntry,
+    PlanEntryStatus,
+)
 
 
 @pytest.fixture
@@ -93,3 +102,48 @@ def test_run_job_respects_external_cancel_between_entries(
     assert result.status == JobStatus.CANCELLED
     assert result.entries[0].status == PlanEntryStatus.CHECKED  # first one still ran
     assert result.entries[1].status == PlanEntryStatus.PENDING  # never reached
+
+
+def test_run_job_holds_a_damaged_file(tmp_path: Path, tiny_clip: Path) -> None:
+    state_dir = tmp_path / "state"
+    clip_bytes = tiny_clip.read_bytes()
+    path = tmp_path / "truncated.mkv"
+    path.write_bytes(clip_bytes[: len(clip_bytes) // 2])
+    job = Job.new(folder=str(tmp_path))
+    job.entries = [PlanEntry(path=str(path), size=path.stat().st_size, mode=Mode.CHECK)]
+
+    result = run_job(job, base_dir=state_dir)
+
+    assert result.entries[0].status in (PlanEntryStatus.DAMAGED, PlanEntryStatus.SUSPECT)
+    held = state.load_held_files(state_dir)
+    assert len(held) == 1
+    assert held[0].path == str(path)
+    assert held[0].status.value == result.entries[0].status.value
+
+
+def test_run_job_releases_a_held_file_once_it_comes_back_clean(
+    tmp_path: Path, tiny_clip: Path
+) -> None:
+    state_dir = tmp_path / "state"
+    file_stat = tiny_clip.stat()
+    state.save_held_files(
+        [
+            HeldFile(
+                path=str(tiny_clip),
+                size=file_stat.st_size,
+                mtime=file_stat.st_mtime,
+                status=HeldFileStatus.SUSPECT,
+                message="previously flagged",
+                first_seen=datetime.now(UTC),
+                last_checked=datetime.now(UTC),
+            )
+        ],
+        state_dir,
+    )
+    job = Job.new(folder=str(tiny_clip.parent))
+    job.entries = [PlanEntry(path=str(tiny_clip), size=file_stat.st_size, mode=Mode.CHECK)]
+
+    result = run_job(job, base_dir=state_dir)
+
+    assert result.entries[0].status == PlanEntryStatus.CHECKED
+    assert state.load_held_files(state_dir) == []
