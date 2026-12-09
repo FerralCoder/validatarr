@@ -4,6 +4,7 @@ httpx2.MockTransport, per docs/design/testing-ci.md's fixture policy.
 
 from __future__ import annotations
 
+import json
 from collections.abc import Callable
 
 import httpx2
@@ -12,10 +13,15 @@ import pytest
 from validatarr.mcp_server.tools import (
     EngineClient,
     cancel_job,
+    confirm_radarr_import,
+    confirm_sonarr_import,
+    create_job,
     get_config,
     get_engine_status,
     get_job,
     list_jobs,
+    preview_radarr_import,
+    preview_sonarr_import,
     start_job,
 )
 
@@ -77,6 +83,59 @@ async def test_start_and_cancel_job_post_to_the_right_paths() -> None:
     await start_job(client, "abc")
     await cancel_job(client, "abc")
     assert seen_paths == ["/api/jobs/abc/start", "/api/jobs/abc/cancel"]
+    await client.aclose()
+
+
+@pytest.mark.asyncio
+async def test_create_job_posts_folder() -> None:
+    seen_body = {}
+
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        seen_body.update(json.loads(request.content))
+        return httpx2.Response(201, json={"id": "abc", "folder": "/media/x"})
+
+    client = EngineClient("http://127.0.0.1:8787", "tok", http_client=_mock_client(handler))
+    job = await create_job(client, "/media/x")
+    assert job["folder"] == "/media/x"
+    assert seen_body == {"folder": "/media/x"}
+    await client.aclose()
+
+
+@pytest.mark.asyncio
+async def test_sonarr_import_preview_and_confirm_hit_the_right_paths() -> None:
+    seen_paths = []
+
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        seen_paths.append(request.url.path)
+        if request.url.path == "/api/sonarr/import/preview":
+            return httpx2.Response(200, json={"token": "tok123", "files": []})
+        return httpx2.Response(200, json={"status": "completed"})
+
+    client = EngineClient("http://127.0.0.1:8787", "tok", http_client=_mock_client(handler))
+    preview = await preview_sonarr_import(client, "/staging")
+    assert preview["token"] == "tok123"
+    result = await confirm_sonarr_import(client, "tok123")
+    assert result["status"] == "completed"
+    assert seen_paths == ["/api/sonarr/import/preview", "/api/sonarr/import/confirm"]
+    await client.aclose()
+
+
+@pytest.mark.asyncio
+async def test_radarr_import_preview_and_confirm_hit_the_right_paths() -> None:
+    seen_paths = []
+
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        seen_paths.append(request.url.path)
+        if request.url.path == "/api/radarr/import/preview":
+            return httpx2.Response(200, json={"token": "tok456", "files": []})
+        return httpx2.Response(200, json={"status": "completed"})
+
+    client = EngineClient("http://127.0.0.1:8787", "tok", http_client=_mock_client(handler))
+    preview = await preview_radarr_import(client, "/staging")
+    assert preview["token"] == "tok456"
+    result = await confirm_radarr_import(client, "tok456", import_mode="copy")
+    assert result["status"] == "completed"
+    assert seen_paths == ["/api/radarr/import/preview", "/api/radarr/import/confirm"]
     await client.aclose()
 
 

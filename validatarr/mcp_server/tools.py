@@ -3,15 +3,14 @@ local HTTP API. See docs/design/mcp-tools.md for the full catalog.
 
 Deliberately SDK-agnostic: this module is just async functions that
 call the engine, with no dependency on the actual MCP protocol package.
-See main.py's docstring for why the real MCP-protocol wiring is a known
-stub tonight rather than guessed-at integration code.
+main.py wires these into the real `mcp` package.
 
 Only the tools the thin-slice engine API (validatarr.engine.api.main)
-actually supports are implemented here — the full preview/confirm-token
-pattern from mcp-tools.md isn't wired up on the engine side yet, so
-`start_job` below is a direct call, not yet gated by a token the way
-the real design calls for. Noted honestly rather than pretending the
-safety ceremony already exists.
+actually supports are implemented here. `start_job`/`cancel_job` are
+direct calls, not gated by a preview/confirm token — that pattern is
+only wired up engine-side for the Sonarr/Radarr import tools below;
+starting/cancelling a job the GUI already built isn't a new write
+against external state the way an import is.
 """
 
 from __future__ import annotations
@@ -76,6 +75,16 @@ async def get_job(client: EngineClient, job_id: str) -> dict:
 # --- direct state-changing tools (no preview token needed) -----------------
 
 
+async def create_job(client: EngineClient, folder: str) -> dict:
+    """The engine builds the plan itself from a real folder scan — see
+    validatarr.engine.scan. Not preview/confirm-gated: building a plan
+    doesn't touch any file, only `start_job` does real work.
+    """
+    response = await client.post("/api/jobs", json={"folder": folder})
+    response.raise_for_status()
+    return response.json()
+
+
 async def start_job(client: EngineClient, job_id: str) -> dict:
     response = await client.post(f"/api/jobs/{job_id}/start")
     response.raise_for_status()
@@ -84,5 +93,45 @@ async def start_job(client: EngineClient, job_id: str) -> dict:
 
 async def cancel_job(client: EngineClient, job_id: str) -> dict:
     response = await client.post(f"/api/jobs/{job_id}/cancel")
+    response.raise_for_status()
+    return response.json()
+
+
+# --- preview/confirm tools (token required) ---------------------------
+#
+# The Sonarr/Radarr manual-import write path — see
+# validatarr.engine.manual_import and docs/design/mcp-tools.md's
+# cross-cutting preview/confirm principle. `preview_*_import` only
+# scans; `confirm_*_import` is the one call that actually moves a file.
+
+
+async def preview_sonarr_import(client: EngineClient, folder: str) -> dict:
+    response = await client.post("/api/sonarr/import/preview", json={"folder": folder})
+    response.raise_for_status()
+    return response.json()
+
+
+async def confirm_sonarr_import(
+    client: EngineClient, token: str, import_mode: str = "move"
+) -> dict:
+    response = await client.post(
+        "/api/sonarr/import/confirm", json={"token": token, "import_mode": import_mode}
+    )
+    response.raise_for_status()
+    return response.json()
+
+
+async def preview_radarr_import(client: EngineClient, folder: str) -> dict:
+    response = await client.post("/api/radarr/import/preview", json={"folder": folder})
+    response.raise_for_status()
+    return response.json()
+
+
+async def confirm_radarr_import(
+    client: EngineClient, token: str, import_mode: str = "move"
+) -> dict:
+    response = await client.post(
+        "/api/radarr/import/confirm", json={"token": token, "import_mode": import_mode}
+    )
     response.raise_for_status()
     return response.json()
