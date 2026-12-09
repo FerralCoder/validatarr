@@ -3,8 +3,8 @@ the same process (docs/design/architecture.md).
 
 Every *data* route requires the shared local token (docs/design/
 security.md) — enforced once, at the router level, via `_protected`
-below, so no individual route can forget it. Two deliberate exceptions,
-and why each is still safe:
+below, so no individual route can forget it. A few deliberate
+exceptions, and why each is still safe:
 
 - `GET /` — serves the page shell with the token embedded in it. This
   has to be reachable *without* already knowing the token, or nothing
@@ -17,6 +17,16 @@ and why each is still safe:
 - `GET /static/*` — the vendored htmx.min.js has to load via a plain
   `<script src=...>` tag before htmx exists to attach the token header
   to anything. It's a public, non-sensitive asset file.
+- `GET|POST /setup` and `POST /setup/regenerate-token` — the
+  setup/settings page. A plain `<a href>`/`<form method=post>` can't
+  carry a custom header at all (only htmx-issued requests can, via
+  `hx-headers`), so a header-based dependency would make this
+  unreachable by ordinary navigation rather than actually protect it.
+  It's at the same trust level `/` already is — same-origin policy is
+  the only thing standing between a hostile page and these responses,
+  same as it already is for `/`'s embedded token. This is *not* a new
+  security decision; a real login gate replacing this is a later,
+  separate PR, tracked in docs/design/security.md.
 
 Everything else — every `/api/*` route and the `/gui/*` fragment routes
 that return real job data — stays behind the token.
@@ -31,17 +41,18 @@ docs/design/mcp-tools.md are none of them wired up here yet).
 
 from __future__ import annotations
 
+import secrets
 import threading
 from pathlib import Path
 
-from fastapi import APIRouter, Depends, FastAPI, Header, HTTPException, Request
+from fastapi import APIRouter, Depends, FastAPI, Form, Header, HTTPException, Request
 from fastapi.responses import HTMLResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel
 
-from validatarr.engine import state
-from validatarr.engine.config import AppConfig
+from validatarr.engine import auth, state
+from validatarr.engine.config import AppConfig, save_config
 from validatarr.engine.job_queue import run_job
 from validatarr.engine.models import Job, JobStatus, Mode, PlanEntry
 
@@ -63,8 +74,13 @@ class JobIn(BaseModel):
     entries: list[PlanEntryIn]
 
 
-def _verify_token_dependency(expected_token: str):
+def _verify_token_dependency(config: AppConfig):
+    # Reads config.engine.local_token live on every call, rather than
+    # capturing it once — /setup/regenerate-token changes it without a
+    # restart, and a stale captured value would silently keep accepting
+    # the old (just-regenerated-away) token until the process restarted.
     async def _verify(x_validatarr_token: str | None = Header(default=None)) -> None:
+        expected_token = config.engine.local_token or ""
         if not expected_token or x_validatarr_token != expected_token:
             raise HTTPException(status_code=401, detail="missing or invalid local token")
 
@@ -76,12 +92,13 @@ def create_app(
     base_dir: Path | None = None,
     ffmpeg_path: str = "ffmpeg",
     ffprobe_path: str = "ffprobe",
+    config_path: Path | None = None,
 ) -> FastAPI:
     app = FastAPI(title="Validatarr Engine")
     templates = Jinja2Templates(directory=str(_GUI_DIR / "templates"))
     app.mount("/static", StaticFiles(directory=str(_GUI_DIR / "static")), name="static")
 
-    token_dependency = _verify_token_dependency(config.engine.local_token or "")
+    token_dependency = _verify_token_dependency(config)
     protected = APIRouter(dependencies=[Depends(token_dependency)])
 
     # --- unprotected: the one bootstrap exception, explained above ----
@@ -89,7 +106,12 @@ def create_app(
     @app.get("/", response_class=HTMLResponse)
     async def index(request: Request) -> HTMLResponse:
         return templates.TemplateResponse(
-            request, "index.html", {"local_token": config.engine.local_token or ""}
+            request,
+            "index.html",
+            {
+                "local_token": config.engine.local_token or "",
+                "fully_configured": config.is_fully_configured(),
+            },
         )
 
     # --- protected: everything that touches real data -----------------
@@ -101,6 +123,90 @@ def create_app(
     @protected.get("/api/config")
     async def get_config() -> dict:
         return config.masked()
+
+    # --- setup/settings page: unprotected, same as "/" above, not a new
+    # access-control decision — a real login gate is a later stacked PR.
+    # It has to be reachable via a plain browser link/form post, which
+    # can't carry the X-Validatarr-Token header at all (only htmx-issued
+    # requests, driven by hx-headers, can do that) — so putting it behind
+    # the header-based `protected` router would make it unreachable by
+    # ordinary navigation, not actually "protected." It already shows
+    # the real, unmasked config, same trust level "/" already carries by
+    # embedding the raw token in its page source. --------------------
+
+    @app.get("/setup", response_class=HTMLResponse)
+    async def setup_form(request: Request) -> HTMLResponse:
+        return templates.TemplateResponse(
+            request,
+            "setup.html",
+            {"config": config, "local_token": config.engine.local_token or "", "errors": []},
+        )
+
+    @app.post("/setup", response_class=HTMLResponse)
+    async def setup_save(
+        request: Request,
+        jellyfin_enabled: bool = Form(False),
+        jellyfin_url: str = Form(""),
+        jellyfin_api_key: str = Form(""),
+        sonarr_enabled: bool = Form(False),
+        sonarr_url: str = Form(""),
+        sonarr_api_key: str = Form(""),
+        radarr_enabled: bool = Form(False),
+        radarr_url: str = Form(""),
+        radarr_api_key: str = Form(""),
+        staging_path: str = Form(""),
+        ffmpeg_path_override: str = Form("", alias="ffmpeg_path"),
+        ffprobe_path_override: str = Form("", alias="ffprobe_path"),
+        new_password: str = Form(""),
+    ) -> HTMLResponse:
+        errors = []
+        if not (jellyfin_enabled and jellyfin_url and jellyfin_api_key):
+            errors.append("Jellyfin must be enabled, with a URL and API key, to continue.")
+        if not staging_path:
+            errors.append("A staging area path is required.")
+        if errors:
+            return templates.TemplateResponse(
+                request,
+                "setup.html",
+                {
+                    "config": config,
+                    "local_token": config.engine.local_token or "",
+                    "errors": errors,
+                },
+                status_code=400,
+            )
+
+        config.jellyfin.enabled = jellyfin_enabled
+        config.jellyfin.url = jellyfin_url
+        config.jellyfin.api_key = jellyfin_api_key
+        config.sonarr.enabled = sonarr_enabled
+        config.sonarr.url = sonarr_url
+        config.sonarr.api_key = sonarr_api_key
+        config.radarr.enabled = radarr_enabled
+        config.radarr.url = radarr_url
+        config.radarr.api_key = radarr_api_key
+        config.engine.staging_path = staging_path
+        config.engine.ffmpeg_path = ffmpeg_path_override or None
+        config.engine.ffprobe_path = ffprobe_path_override or None
+        if new_password:
+            config.engine.auth_password_hash = auth.hash_password(new_password)
+        save_config(config, config_path)
+
+        return templates.TemplateResponse(
+            request,
+            "setup.html",
+            {"config": config, "local_token": config.engine.local_token or "", "errors": []},
+        )
+
+    @app.post("/setup/regenerate-token", response_class=HTMLResponse)
+    async def regenerate_token(request: Request) -> HTMLResponse:
+        config.engine.local_token = secrets.token_urlsafe(32)
+        save_config(config, config_path)
+        return templates.TemplateResponse(
+            request,
+            "setup.html",
+            {"config": config, "local_token": config.engine.local_token or "", "errors": []},
+        )
 
     @protected.post("/api/jobs", status_code=201)
     async def create_job(job_in: JobIn) -> dict:

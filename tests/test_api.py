@@ -14,7 +14,8 @@ import pytest
 from fastapi.testclient import TestClient
 
 from validatarr.engine.api.main import create_app
-from validatarr.engine.config import AppConfig, EngineConfig
+from validatarr.engine.auth import hash_password, verify_password
+from validatarr.engine.config import AppConfig, EngineConfig, load_config
 
 
 @pytest.fixture
@@ -113,6 +114,27 @@ def test_index_page_is_reachable_without_the_token(app_and_client: TestClient) -
     assert "test-token-123" in response.text  # the page embeds it for htmx
 
 
+def test_index_page_shows_setup_banner_when_not_fully_configured(
+    app_and_client: TestClient,
+) -> None:
+    response = app_and_client.get("/")
+    assert "/setup" in response.text
+    assert "Setup isn't complete" in response.text
+
+
+def test_index_page_hides_setup_banner_once_fully_configured(tmp_path: Path) -> None:
+    config = AppConfig(
+        engine=EngineConfig(local_token="test-token-123", staging_path="/media/staging"),
+    )
+    config.jellyfin.enabled = True
+    config.jellyfin.url = "http://jelly:8096"
+    config.jellyfin.api_key = "jk"
+    app = create_app(config, base_dir=tmp_path)
+    client = TestClient(app)
+    response = client.get("/")
+    assert "Setup isn't complete" not in response.text
+
+
 def test_index_page_has_no_permissive_cors_header(app_and_client: TestClient) -> None:
     # The safety argument for exempting "/" from the token depends on
     # this never being true — a cross-origin page's JS must not be able
@@ -137,6 +159,105 @@ def test_gui_jobs_fragment_requires_the_token() -> None:
     client = TestClient(app)
     assert client.get("/gui/jobs").status_code == 401
     assert client.get("/gui/jobs", headers={"X-Validatarr-Token": "tok"}).status_code == 200
+
+
+def test_setup_page_is_reachable_without_the_token(app_and_client: TestClient) -> None:
+    # No new access control in this PR — same trust level as "/".
+    response = app_and_client.get("/setup")
+    assert response.status_code == 200
+    assert "test-token-123" in response.text
+
+
+def test_setup_save_requires_jellyfin_and_staging_path(app_and_client: TestClient) -> None:
+    response = app_and_client.post("/setup", data={})
+    assert response.status_code == 400
+    assert "Jellyfin" in response.text
+    assert "staging" in response.text.lower()
+
+
+def test_setup_save_persists_and_takes_effect_without_restart(tmp_path: Path) -> None:
+    config = AppConfig(engine=EngineConfig(local_token="test-token-123"))
+    config_path = tmp_path / "config.json"
+    app = create_app(config, base_dir=tmp_path, config_path=config_path)
+    client = TestClient(app)
+
+    response = client.post(
+        "/setup",
+        data={
+            "jellyfin_enabled": "on",
+            "jellyfin_url": "http://jelly:8096",
+            "jellyfin_api_key": "jk",
+            "staging_path": "/media/staging",
+        },
+    )
+    assert response.status_code == 200
+    assert config.jellyfin.enabled is True
+    assert config.jellyfin.url == "http://jelly:8096"
+    assert config.engine.staging_path == "/media/staging"
+    assert config_path.exists()
+
+    reloaded = load_config(config_path)
+    assert reloaded.jellyfin.url == "http://jelly:8096"
+    assert reloaded.engine.staging_path == "/media/staging"
+
+
+def test_setup_save_sets_a_password_hash_not_the_plaintext(tmp_path: Path) -> None:
+    config = AppConfig(engine=EngineConfig(local_token="test-token-123"))
+    app = create_app(config, base_dir=tmp_path, config_path=tmp_path / "config.json")
+    client = TestClient(app)
+
+    client.post(
+        "/setup",
+        data={
+            "jellyfin_enabled": "on",
+            "jellyfin_url": "http://jelly:8096",
+            "jellyfin_api_key": "jk",
+            "staging_path": "/media/staging",
+            "new_password": "hunter2",
+        },
+    )
+    assert config.engine.auth_password_hash is not None
+    assert "hunter2" not in config.engine.auth_password_hash
+    assert verify_password("hunter2", config.engine.auth_password_hash) is True
+
+
+def test_setup_save_without_new_password_keeps_existing_hash(tmp_path: Path) -> None:
+    config = AppConfig(engine=EngineConfig(local_token="test-token-123"))
+    config.engine.auth_password_hash = hash_password("original")
+    app = create_app(config, base_dir=tmp_path, config_path=tmp_path / "config.json")
+    client = TestClient(app)
+
+    client.post(
+        "/setup",
+        data={
+            "jellyfin_enabled": "on",
+            "jellyfin_url": "http://jelly:8096",
+            "jellyfin_api_key": "jk",
+            "staging_path": "/media/staging",
+        },
+    )
+    assert verify_password("original", config.engine.auth_password_hash) is True
+
+
+def test_regenerate_token_changes_the_live_token_without_restart(tmp_path: Path) -> None:
+    config = AppConfig(engine=EngineConfig(local_token="test-token-123"))
+    config_path = tmp_path / "config.json"
+    app = create_app(config, base_dir=tmp_path, config_path=config_path)
+    client = TestClient(app)
+
+    # The old token works until regeneration.
+    assert client.get("/api/status", headers=_auth_headers()).status_code == 200
+
+    response = client.post("/setup/regenerate-token")
+    assert response.status_code == 200
+    new_token = config.engine.local_token
+    assert new_token != "test-token-123"
+    assert new_token in response.text
+
+    # The old token stops working immediately — no restart needed.
+    assert client.get("/api/status", headers=_auth_headers()).status_code == 401
+    assert client.get("/api/status", headers={"X-Validatarr-Token": new_token}).status_code == 200
+    assert load_config(config_path).engine.local_token == new_token
 
 
 def test_gui_jobs_fragment_renders_created_job(app_and_client: TestClient) -> None:

@@ -2,7 +2,19 @@
 
 What needs protection in this system, and what's decided for each.
 
-## 1. Shared local token (the real decision here)
+## 1. Shared local token (superseded — see §1a)
+
+**Update**: this section's threat model assumed the engine is only ever
+reached from the same machine. In practice it's run reachable over
+Tailscale and the LAN too, which breaks two of the assumptions below —
+`GET /`'s same-origin-policy argument only stops a cross-origin
+*webpage's JS* from reading the response, not a different device on the
+network making a direct request, and "every data route behind the
+token" stops meaning much once anyone who can reach the port can also
+reach `GET /` and read the token straight out of the page source, no
+JavaScript involved. §1a is the fix, landing as three stacked PRs. This
+section is kept as-written below for history; don't treat its "safe
+because" reasoning as current once §1a lands.
 
 Binding the engine to `127.0.0.1` only protects against *remote* access —
 it does nothing against another local process on the same machine, or
@@ -60,6 +72,58 @@ just localhost" is not, by itself, a security boundary.
   token can be another action available there, the same way rotating a
   Sonarr/Radarr/Jellyfin API key is. Not designed in detail yet, just
   noted as the obvious place it belongs.
+
+## 1a. Real login + path allowlist (replacing part of §1)
+
+Validatarr's write access to the media stack is more destructive than
+Sonarr/Radarr/Jellyfin's own UIs, so it's held to at least their bar.
+Of the three, Jellyfin's auth is the one with confirmed specifics —
+PBKDF2-SHA512, a per-user salt, and the algorithm/iteration count
+serialized alongside the hash so it can self-upgrade (rehash on login
+when the stored parameters are weaker than current), confirmed via its
+`CryptographyProvider.cs`. That's the scheme being matched.
+
+**Decided**: three stacked PRs, each independently useful and
+reviewable:
+
+- **PR #1 — the setup/settings page** (`feature/setup-settings-page`).
+  Adds `ServiceConfig.enabled`, `EngineConfig.staging_path`, and
+  `EngineConfig.auth_password_hash` (`validatarr/engine/auth.py`:
+  `hash_password`/`verify_password`/`needs_rehash`), plus a real `/setup`
+  page to edit all of it instead of hand-editing `config.json`. **No new
+  access control** — `/setup` sits at the same trust level `GET /`
+  already has (unprotected; a plain `<a href>`/`<form>` can't carry the
+  `X-Validatarr-Token` header the rest of the API requires, so a
+  header-based gate would make it unreachable by ordinary navigation
+  rather than actually protect it). The password field stores a real
+  hash but nothing checks it yet.
+- **PR #2 — login and sessions** (`security/login-and-sessions`, based
+  on PR #1). Turns the stored password into a mandatory gate:
+  `validatarr/engine/sessions.py` (in-memory session store, 30-day flat
+  expiry), `POST /auth/login`/`/auth/logout`, per-IP lockout after 5
+  failures/60s, the Origin/Referer check promised below (never actually
+  implemented until now), and `GET /` branching for real: no password
+  set → forced `setup_password.html`; password set, no session →
+  `login.html`; authenticated but setup incomplete → `/setup`; else →
+  dashboard. `_verify_token_dependency` becomes "token header **or**
+  valid session cookie," so the MCP server (header-only) is unaffected.
+- **PR #3 — the path allowlist** (`security/path-allowlist`, based on
+  PR #2). The actual fix for the CodeQL `py/path-injection` finding on
+  the folder-scan PR: `validatarr/engine/paths.py`'s `resolve_within()`
+  constrains `scan.build_plan`'s folder to the live-fetched union of
+  every active service's reported roots (new `SonarrClient
+  .get_root_folders()`/`RadarrClient.get_root_folders()` via
+  `GET /api/v3/rootfolder`, `JellyfinClient.get_library_paths()` via
+  `GET /Library/VirtualFolders` — load-bearing for Jellyfin-only setups,
+  not a stretch goal), and constrains manual-import's folder to the
+  single configured `staging_path`. Not a hand-maintained list — derived
+  from whichever services are actually active, per the "operate through
+  the *arrs when they exist, otherwise use the media server's API
+  directly" model.
+
+Scoped to Sonarr/Radarr/Jellyfin, as already in `AppConfig` — kept in
+mind for extensibility (Whisparr/Lidarr/etc.), but no Whisparr-named
+code goes into this public repo, full stop.
 
 ## 2. Subprocess argument handling for ffmpeg/ffprobe
 

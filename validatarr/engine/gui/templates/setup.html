@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>Validatarr — Setup</title>
+  <script src="/static/vendor/htmx.min.js"></script>
+</head>
+<!--
+  Plain form POST, no htmx/JS dependency for submission — matches the
+  rest of this GUI's bare-bones style. The token is still embedded for
+  the one link back to the dashboard.
+-->
+<body hx-headers='{"X-Validatarr-Token": "{{ local_token }}"}'>
+  <h1>Validatarr — Setup</h1>
+
+  {% if errors %}
+  <ul>
+    {% for error in errors %}
+    <li>{{ error }}</li>
+    {% endfor %}
+  </ul>
+  {% endif %}
+
+  <form method="post" action="/setup">
+    <section>
+      <h2>Jellyfin (required)</h2>
+      <label><input type="checkbox" name="jellyfin_enabled" {% if config.jellyfin.enabled %}checked{% endif %}> Enabled</label><br>
+      <label>URL <input type="text" name="jellyfin_url" value="{{ config.jellyfin.url }}"></label><br>
+      <label>API key <input type="text" name="jellyfin_api_key" value="{{ config.jellyfin.api_key }}"></label>
+    </section>
+
+    <section>
+      <h2>Sonarr (optional)</h2>
+      <label><input type="checkbox" name="sonarr_enabled" {% if config.sonarr.enabled %}checked{% endif %}> Enabled</label><br>
+      <label>URL <input type="text" name="sonarr_url" value="{{ config.sonarr.url }}"></label><br>
+      <label>API key <input type="text" name="sonarr_api_key" value="{{ config.sonarr.api_key }}"></label>
+    </section>
+
+    <section>
+      <h2>Radarr (optional)</h2>
+      <label><input type="checkbox" name="radarr_enabled" {% if config.radarr.enabled %}checked{% endif %}> Enabled</label><br>
+      <label>URL <input type="text" name="radarr_url" value="{{ config.radarr.url }}"></label><br>
+      <label>API key <input type="text" name="radarr_api_key" value="{{ config.radarr.api_key }}"></label>
+    </section>
+
+    <section>
+      <h2>Staging area</h2>
+      <label>Path <input type="text" name="staging_path" value="{{ config.engine.staging_path or '' }}"></label>
+    </section>
+
+    <section>
+      <h2>ffmpeg / ffprobe (optional)</h2>
+      <label>ffmpeg path <input type="text" name="ffmpeg_path" value="{{ config.engine.ffmpeg_path or '' }}"></label><br>
+      <label>ffprobe path <input type="text" name="ffprobe_path" value="{{ config.engine.ffprobe_path or '' }}"></label>
+      <p>Leave blank to find them on the system PATH.</p>
+    </section>
+
+    <section>
+      <h2>Admin password</h2>
+      <label>New password <input type="password" name="new_password"></label>
+      <p>Leave blank to keep the current password.</p>
+    </section>
+
+    <section>
+      <h2>Validatarr API key</h2>
+      <p>Used by the MCP server and any other automation client:</p>
+      <code>{{ local_token }}</code>
+    </section>
+
+    <button type="submit">Save</button>
+  </form>
+
+  <form method="post" action="/setup/regenerate-token">
+    <button type="submit">Regenerate API key</button>
+  </form>
+
+  <p><a href="/">Exit setup</a></p>
+</body>
+</html>
