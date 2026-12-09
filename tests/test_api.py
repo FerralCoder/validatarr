@@ -14,7 +14,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from validatarr.engine.api.main import create_app
-from validatarr.engine.auth import hash_password, verify_password
+from validatarr.engine.auth import hash_password, needs_rehash, verify_password
 from validatarr.engine.config import AppConfig, EngineConfig, load_config
 
 
@@ -106,44 +106,64 @@ def test_cancel_unknown_job_is_404(app_and_client: TestClient) -> None:
 # --- GUI routes and the token-exemption boundary ------------------------
 
 
-def test_index_page_is_reachable_without_the_token(app_and_client: TestClient) -> None:
-    # The one deliberate exception (security.md) — has to be reachable
-    # before the browser has ever seen the token.
-    response = app_and_client.get("/")
-    assert response.status_code == 200
-    assert "test-token-123" in response.text  # the page embeds it for htmx
-
-
-def test_index_page_shows_setup_banner_when_not_fully_configured(
+def test_index_page_shows_the_first_run_password_form_when_no_password_is_set(
     app_and_client: TestClient,
 ) -> None:
     response = app_and_client.get("/")
-    assert "/setup" in response.text
-    assert "Setup isn't complete" in response.text
+    assert response.status_code == 200
+    assert "/auth/set-password" in response.text
 
 
-def test_index_page_hides_setup_banner_once_fully_configured(tmp_path: Path) -> None:
+def test_index_page_shows_login_when_a_password_is_set_but_no_session(tmp_path: Path) -> None:
     config = AppConfig(
-        engine=EngineConfig(local_token="test-token-123", staging_path="/media/staging"),
+        engine=EngineConfig(local_token="tok", auth_password_hash=hash_password("x"))
+    )
+    client = TestClient(create_app(config, base_dir=tmp_path))
+    response = client.get("/")
+    assert response.status_code == 200
+    assert "/auth/login" in response.text
+
+
+def test_index_page_redirects_to_setup_when_wizard_incomplete(tmp_path: Path) -> None:
+    config = AppConfig(
+        engine=EngineConfig(local_token="tok", auth_password_hash=hash_password("x"))
+    )
+    client = TestClient(create_app(config, base_dir=tmp_path))
+    client.post("/auth/login", data={"password": "x"})
+    response = client.get("/", follow_redirects=False)
+    assert response.status_code == 303
+    assert response.headers["location"] == "/setup"
+
+
+def test_index_page_shows_dashboard_once_authenticated_and_fully_configured(
+    tmp_path: Path,
+) -> None:
+    config = AppConfig(
+        engine=EngineConfig(
+            local_token="test-token-123",
+            auth_password_hash=hash_password("x"),
+            staging_path="/media/staging",
+        ),
     )
     config.jellyfin.enabled = True
     config.jellyfin.url = "http://jelly:8096"
     config.jellyfin.api_key = "jk"
-    app = create_app(config, base_dir=tmp_path)
-    client = TestClient(app)
+    client = TestClient(create_app(config, base_dir=tmp_path))
+    client.post("/auth/login", data={"password": "x"})
     response = client.get("/")
-    assert "Setup isn't complete" not in response.text
+    assert response.status_code == 200
+    assert "test-token-123" in response.text  # the page embeds it for htmx
 
 
 def test_index_page_has_no_permissive_cors_header(app_and_client: TestClient) -> None:
-    # The safety argument for exempting "/" from the token depends on
-    # this never being true — a cross-origin page's JS must not be able
-    # to read the response and extract the token.
+    # The CSRF reasoning for exempting "/" from auth (security.md) depends
+    # on this never being true — a cross-origin page's JS must not be
+    # able to read the response.
     response = app_and_client.get("/")
     assert "access-control-allow-origin" not in response.headers
 
 
-def test_static_htmx_asset_is_reachable_without_the_token(app_and_client: TestClient) -> None:
+def test_static_htmx_asset_is_reachable_without_authentication(app_and_client: TestClient) -> None:
     # Has to load via a plain <script> tag before htmx exists to attach
     # the token header to anything.
     response = app_and_client.get("/static/vendor/htmx.min.js")
@@ -161,15 +181,30 @@ def test_gui_jobs_fragment_requires_the_token() -> None:
     assert client.get("/gui/jobs", headers={"X-Validatarr-Token": "tok"}).status_code == 200
 
 
-def test_setup_page_is_reachable_without_the_token(app_and_client: TestClient) -> None:
-    # No new access control in this PR — same trust level as "/".
+def test_setup_page_requires_authentication(app_and_client: TestClient) -> None:
+    # Unlike PR #1, a session cookie survives plain navigation, so there
+    # is no reason left to exempt this page.
     response = app_and_client.get("/setup")
+    assert response.status_code == 401
+
+
+def test_setup_page_reachable_with_the_token(app_and_client: TestClient) -> None:
+    response = app_and_client.get("/setup", headers=_auth_headers())
     assert response.status_code == 200
     assert "test-token-123" in response.text
 
 
+def test_setup_page_reachable_with_a_session(tmp_path: Path) -> None:
+    config = AppConfig(
+        engine=EngineConfig(local_token="tok", auth_password_hash=hash_password("x"))
+    )
+    client = TestClient(create_app(config, base_dir=tmp_path))
+    client.post("/auth/login", data={"password": "x"})
+    assert client.get("/setup").status_code == 200
+
+
 def test_setup_save_requires_jellyfin_and_staging_path(app_and_client: TestClient) -> None:
-    response = app_and_client.post("/setup", data={})
+    response = app_and_client.post("/setup", data={}, headers=_auth_headers())
     assert response.status_code == 400
     assert "Jellyfin" in response.text
     assert "staging" in response.text.lower()
@@ -189,6 +224,7 @@ def test_setup_save_persists_and_takes_effect_without_restart(tmp_path: Path) ->
             "jellyfin_api_key": "jk",
             "staging_path": "/media/staging",
         },
+        headers=_auth_headers(),
     )
     assert response.status_code == 200
     assert config.jellyfin.enabled is True
@@ -199,26 +235,6 @@ def test_setup_save_persists_and_takes_effect_without_restart(tmp_path: Path) ->
     reloaded = load_config(config_path)
     assert reloaded.jellyfin.url == "http://jelly:8096"
     assert reloaded.engine.staging_path == "/media/staging"
-
-
-def test_setup_save_sets_a_password_hash_not_the_plaintext(tmp_path: Path) -> None:
-    config = AppConfig(engine=EngineConfig(local_token="test-token-123"))
-    app = create_app(config, base_dir=tmp_path, config_path=tmp_path / "config.json")
-    client = TestClient(app)
-
-    client.post(
-        "/setup",
-        data={
-            "jellyfin_enabled": "on",
-            "jellyfin_url": "http://jelly:8096",
-            "jellyfin_api_key": "jk",
-            "staging_path": "/media/staging",
-            "new_password": "hunter2",
-        },
-    )
-    assert config.engine.auth_password_hash is not None
-    assert "hunter2" not in config.engine.auth_password_hash
-    assert verify_password("hunter2", config.engine.auth_password_hash) is True
 
 
 def test_setup_save_without_new_password_keeps_existing_hash(tmp_path: Path) -> None:
@@ -235,8 +251,54 @@ def test_setup_save_without_new_password_keeps_existing_hash(tmp_path: Path) -> 
             "jellyfin_api_key": "jk",
             "staging_path": "/media/staging",
         },
+        headers=_auth_headers(),
     )
     assert verify_password("original", config.engine.auth_password_hash) is True
+
+
+def test_setup_save_changing_password_requires_the_current_one(tmp_path: Path) -> None:
+    config = AppConfig(engine=EngineConfig(local_token="test-token-123"))
+    config.engine.auth_password_hash = hash_password("original")
+    app = create_app(config, base_dir=tmp_path, config_path=tmp_path / "config.json")
+    client = TestClient(app)
+
+    response = client.post(
+        "/setup",
+        data={
+            "jellyfin_enabled": "on",
+            "jellyfin_url": "http://jelly:8096",
+            "jellyfin_api_key": "jk",
+            "staging_path": "/media/staging",
+            "current_password": "wrong",
+            "new_password": "newpass",
+        },
+        headers=_auth_headers(),
+    )
+    assert response.status_code == 400
+    assert "Current password is incorrect" in response.text
+    assert verify_password("original", config.engine.auth_password_hash) is True
+
+
+def test_setup_save_changing_password_with_the_correct_current_one(tmp_path: Path) -> None:
+    config = AppConfig(engine=EngineConfig(local_token="test-token-123"))
+    config.engine.auth_password_hash = hash_password("original")
+    app = create_app(config, base_dir=tmp_path, config_path=tmp_path / "config.json")
+    client = TestClient(app)
+
+    response = client.post(
+        "/setup",
+        data={
+            "jellyfin_enabled": "on",
+            "jellyfin_url": "http://jelly:8096",
+            "jellyfin_api_key": "jk",
+            "staging_path": "/media/staging",
+            "current_password": "original",
+            "new_password": "newpass",
+        },
+        headers=_auth_headers(),
+    )
+    assert response.status_code == 200
+    assert verify_password("newpass", config.engine.auth_password_hash) is True
 
 
 def test_regenerate_token_changes_the_live_token_without_restart(tmp_path: Path) -> None:
@@ -248,7 +310,7 @@ def test_regenerate_token_changes_the_live_token_without_restart(tmp_path: Path)
     # The old token works until regeneration.
     assert client.get("/api/status", headers=_auth_headers()).status_code == 200
 
-    response = client.post("/setup/regenerate-token")
+    response = client.post("/setup/regenerate-token", headers=_auth_headers())
     assert response.status_code == 200
     new_token = config.engine.local_token
     assert new_token != "test-token-123"
@@ -258,6 +320,131 @@ def test_regenerate_token_changes_the_live_token_without_restart(tmp_path: Path)
     assert client.get("/api/status", headers=_auth_headers()).status_code == 401
     assert client.get("/api/status", headers={"X-Validatarr-Token": new_token}).status_code == 200
     assert load_config(config_path).engine.local_token == new_token
+
+
+# --- /auth/*: first-run password setup, login, logout, lockout ---------
+
+
+def test_set_password_creates_a_session_and_hashes_the_password(tmp_path: Path) -> None:
+    config = AppConfig(engine=EngineConfig(local_token="tok"))
+    client = TestClient(create_app(config, base_dir=tmp_path, config_path=tmp_path / "c.json"))
+
+    response = client.post(
+        "/auth/set-password", data={"password": "hunter2"}, follow_redirects=False
+    )
+    assert response.status_code == 303
+    assert "hunter2" not in (config.engine.auth_password_hash or "")
+    assert verify_password("hunter2", config.engine.auth_password_hash or "") is True
+    # The new session is immediately usable — no second login needed.
+    assert client.get("/setup").status_code == 200
+
+
+def test_set_password_is_self_closing_once_already_set(tmp_path: Path) -> None:
+    config = AppConfig(
+        engine=EngineConfig(local_token="tok", auth_password_hash=hash_password("x"))
+    )
+    client = TestClient(create_app(config, base_dir=tmp_path))
+    response = client.post("/auth/set-password", data={"password": "new"})
+    assert response.status_code == 403
+    assert verify_password("x", config.engine.auth_password_hash or "") is True
+
+
+def test_login_with_correct_password_grants_a_session(tmp_path: Path) -> None:
+    config = AppConfig(
+        engine=EngineConfig(local_token="tok", auth_password_hash=hash_password("x"))
+    )
+    client = TestClient(create_app(config, base_dir=tmp_path))
+    response = client.post("/auth/login", data={"password": "x"}, follow_redirects=False)
+    assert response.status_code == 303
+    assert client.get("/setup").status_code == 200
+
+
+def test_login_with_wrong_password_is_rejected(tmp_path: Path) -> None:
+    config = AppConfig(
+        engine=EngineConfig(local_token="tok", auth_password_hash=hash_password("x"))
+    )
+    client = TestClient(create_app(config, base_dir=tmp_path))
+    response = client.post("/auth/login", data={"password": "wrong"})
+    assert response.status_code == 401
+    assert client.get("/setup").status_code == 401
+
+
+def test_login_is_locked_out_after_five_failures(tmp_path: Path) -> None:
+    config = AppConfig(
+        engine=EngineConfig(local_token="tok", auth_password_hash=hash_password("x"))
+    )
+    client = TestClient(create_app(config, base_dir=tmp_path))
+    for _ in range(5):
+        client.post("/auth/login", data={"password": "wrong"})
+    response = client.post("/auth/login", data={"password": "x"})  # even the real one
+    assert response.status_code == 429
+
+
+def test_login_rehashes_a_stale_hash_on_success(tmp_path: Path) -> None:
+    config = AppConfig(
+        engine=EngineConfig(
+            local_token="tok", auth_password_hash=hash_password("x", iterations=1000)
+        )
+    )
+    client = TestClient(create_app(config, base_dir=tmp_path, config_path=tmp_path / "c.json"))
+    assert needs_rehash(config.engine.auth_password_hash or "") is True
+    client.post("/auth/login", data={"password": "x"})
+    assert needs_rehash(config.engine.auth_password_hash or "") is False
+    assert verify_password("x", config.engine.auth_password_hash or "") is True
+
+
+def test_logout_drops_the_session(tmp_path: Path) -> None:
+    config = AppConfig(
+        engine=EngineConfig(local_token="tok", auth_password_hash=hash_password("x"))
+    )
+    client = TestClient(create_app(config, base_dir=tmp_path))
+    client.post("/auth/login", data={"password": "x"})
+    assert client.get("/setup").status_code == 200
+    client.post("/auth/logout")
+    assert client.get("/setup").status_code == 401
+
+
+# --- Origin/Referer defense-in-depth ------------------------------------
+
+
+def test_mismatched_origin_is_rejected_even_with_a_valid_token(app_and_client: TestClient) -> None:
+    response = app_and_client.post(
+        "/api/jobs",
+        json={"folder": "/media/x", "entries": []},
+        headers={**_auth_headers(), "Origin": "https://evil.example"},
+    )
+    assert response.status_code == 403
+
+
+def test_matching_origin_is_accepted(app_and_client: TestClient) -> None:
+    response = app_and_client.post(
+        "/api/jobs",
+        json={"folder": "/media/x", "entries": []},
+        headers={**_auth_headers(), "Origin": "http://testserver"},
+    )
+    assert response.status_code == 201
+
+
+def test_lookalike_origin_is_rejected_not_just_prefix_matched(app_and_client: TestClient) -> None:
+    # A naive `origin.startswith(expected)` check would wrongly accept
+    # this, since "http://testserver.evil.example" starts with
+    # "http://testserver".
+    response = app_and_client.post(
+        "/api/jobs",
+        json={"folder": "/media/x", "entries": []},
+        headers={**_auth_headers(), "Origin": "http://testserver.evil.example"},
+    )
+    assert response.status_code == 403
+
+
+def test_missing_origin_is_accepted(app_and_client: TestClient) -> None:
+    # Non-browser clients (the MCP server, curl, this TestClient by
+    # default) don't send Origin/Referer at all — CSRF is a browser
+    # mechanism, so there's nothing to defend against here.
+    response = app_and_client.post(
+        "/api/jobs", json={"folder": "/media/x", "entries": []}, headers=_auth_headers()
+    )
+    assert response.status_code == 201
 
 
 def test_gui_jobs_fragment_renders_created_job(app_and_client: TestClient) -> None:

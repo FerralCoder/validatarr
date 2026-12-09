@@ -86,27 +86,39 @@ when the stored parameters are weaker than current), confirmed via its
 **Decided**: three stacked PRs, each independently useful and
 reviewable:
 
-- **PR #1 — the setup/settings page** (`feature/setup-settings-page`).
-  Adds `ServiceConfig.enabled`, `EngineConfig.staging_path`, and
-  `EngineConfig.auth_password_hash` (`validatarr/engine/auth.py`:
+- **PR #1 — the setup/settings page** (`feature/setup-settings-page`,
+  landed). Added `ServiceConfig.enabled`, `EngineConfig.staging_path`,
+  and `EngineConfig.auth_password_hash` (`validatarr/engine/auth.py`:
   `hash_password`/`verify_password`/`needs_rehash`), plus a real `/setup`
-  page to edit all of it instead of hand-editing `config.json`. **No new
-  access control** — `/setup` sits at the same trust level `GET /`
-  already has (unprotected; a plain `<a href>`/`<form>` can't carry the
-  `X-Validatarr-Token` header the rest of the API requires, so a
-  header-based gate would make it unreachable by ordinary navigation
-  rather than actually protect it). The password field stores a real
-  hash but nothing checks it yet.
+  page to edit all of it instead of hand-editing `config.json`. No new
+  access control in this PR by itself — superseded immediately by PR #2
+  below, landing in the same stack.
 - **PR #2 — login and sessions** (`security/login-and-sessions`, based
-  on PR #1). Turns the stored password into a mandatory gate:
-  `validatarr/engine/sessions.py` (in-memory session store, 30-day flat
-  expiry), `POST /auth/login`/`/auth/logout`, per-IP lockout after 5
-  failures/60s, the Origin/Referer check promised below (never actually
-  implemented until now), and `GET /` branching for real: no password
-  set → forced `setup_password.html`; password set, no session →
-  `login.html`; authenticated but setup incomplete → `/setup`; else →
-  dashboard. `_verify_token_dependency` becomes "token header **or**
-  valid session cookie," so the MCP server (header-only) is unaffected.
+  on PR #1, landed). Turns the stored password into a mandatory gate:
+  `validatarr/engine/sessions.py` (`SessionStore`, in-memory, 30-day flat
+  expiry, one instance per `create_app()` call — not module-global, so
+  tests creating multiple apps can't leak sessions between them;
+  `LoginLockout`, same per-instance reasoning, 5 failures/60s per client
+  IP), `POST /auth/login`/`/auth/logout`/`/auth/set-password`, and `GET /`
+  branching for real: no password set → forced `setup_password.html`;
+  password set, no session → `login.html`; authenticated but setup
+  incomplete → redirect to `/setup`; else → dashboard.
+  `_authenticated_dependency` (was `_verify_token_dependency`) now
+  accepts "token header **or** valid session cookie," so the MCP server
+  (header-only) is unaffected — and `/setup` moved onto that same
+  protected router, since a cookie (unlike a header) survives plain
+  `<a href>`/`<form>` navigation, which is what made PR #1 need the
+  unprotected carve-out in the first place.
+
+  Also implements the Origin/Referer check promised, but never actually
+  built, earlier in this section: any state-changing request carrying a
+  mismatched `Origin`/`Referer` is rejected (middleware, applies
+  app-wide, not just to `protected`), independent of the token/session
+  check. Compares *parsed* scheme+host+port, not a raw string prefix —
+  an early draft used `origin.startswith(expected)`, which a request
+  with `Origin: http://testserver.evil.example` would have passed
+  against `http://testserver`, since the former string literally starts
+  with the latter.
 - **PR #3 — the path allowlist** (`security/path-allowlist`, based on
   PR #2). The actual fix for the CodeQL `py/path-injection` finding on
   the folder-scan PR: `validatarr/engine/paths.py`'s `resolve_within()`

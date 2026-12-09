@@ -16,6 +16,7 @@
 <body hx-headers='{"X-Validatarr-Token": "{{ local_token }}"}'>
   <h1>Validatarr</h1>
   <p><a href="/setup">Settings</a></p>
+  <form method="post" action="/auth/logout"><button type="submit">Log out</button></form>
 
   {% if not fully_configured %}
   <p><strong>Setup isn't complete yet.</strong> <a href="/setup">Finish setup</a>.</p>

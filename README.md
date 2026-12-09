@@ -40,14 +40,16 @@ explicitly via `engine.ffmpeg_path`/`engine.ffprobe_path` in
 # or: .venv/bin/python -m validatarr.engine
 ```
 
-Then open `http://127.0.0.1:<port>/` — the page embeds the local token
-itself (see [`docs/design/security.md`](docs/design/security.md) for
-why that's safe), so no manual setup is needed to use the GUI. From
-there, **Settings** (`/setup`) is where Sonarr/Radarr/Jellyfin, the
-staging path, and the admin password are actually configured — see
-[`docs/user/configuration.md`](docs/user/configuration.md). That page
-has no login gate yet; see `docs/design/security.md`'s §1a for why, and
-the in-progress fix.
+Then open `http://127.0.0.1:<port>/` — on first run, it asks you to set
+an admin password before anything else is usable; after that, log in
+each session the same way. Once logged in, **Settings** (`/setup`) is
+where Sonarr/Radarr/Jellyfin, the staging path, and the admin password
+are actually configured — see
+[`docs/user/configuration.md`](docs/user/configuration.md). The
+dashboard itself still embeds the local token for the MCP server/
+automation clients to use (see
+[`docs/design/security.md`](docs/design/security.md) §1a) — that part
+hasn't changed.
 
 ## Building the executable
 
