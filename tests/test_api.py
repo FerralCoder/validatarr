@@ -577,6 +577,25 @@ def test_import_preview_without_sonarr_configured_is_400(app_and_client: TestCli
     assert response.status_code == 400
 
 
+def test_import_preview_outside_staging_path_is_400(tmp_path: Path) -> None:
+    # The import-preview allowlist is just the configured staging area,
+    # not the *arr root-folder union build_plan uses — a folder outside
+    # it must be rejected even with a fully-configured Sonarr.
+    config = AppConfig(
+        engine=EngineConfig(local_token="tok", staging_path=str(tmp_path / "staging")),
+        sonarr=ServiceConfig(url="http://host:8989", api_key="sonarrkey"),
+    )
+    app = create_app(config, base_dir=tmp_path)
+    client = TestClient(app)
+
+    response = client.post(
+        "/api/sonarr/import/preview",
+        json={"folder": str(tmp_path / "elsewhere")},
+        headers={"X-Validatarr-Token": "tok"},
+    )
+    assert response.status_code == 400
+
+
 def test_import_preview_and_confirm_round_trip(tmp_path: Path) -> None:
     call_log = []
 
@@ -590,7 +609,7 @@ def test_import_preview_and_confirm_round_trip(tmp_path: Path) -> None:
         return httpx2.Response(200, json={"id": 1, "status": "completed"})
 
     config = AppConfig(
-        engine=EngineConfig(local_token="tok"),
+        engine=EngineConfig(local_token="tok", staging_path="/staging"),
         sonarr=ServiceConfig(url="http://host:8989", api_key="sonarrkey"),
     )
     app = create_app(
@@ -609,9 +628,7 @@ def test_import_preview_and_confirm_round_trip(tmp_path: Path) -> None:
     assert body["files"] == [{"path": "/staging/ep1.mkv"}]
     token = body["token"]
 
-    confirmed = client.post(
-        "/api/sonarr/import/confirm", json={"token": token}, headers=headers
-    )
+    confirmed = client.post("/api/sonarr/import/confirm", json={"token": token}, headers=headers)
     assert confirmed.status_code == 200
     assert confirmed.json()["status"] == "completed"
 
@@ -629,7 +646,5 @@ def test_import_confirm_unknown_token_is_404(tmp_path: Path) -> None:
     client = TestClient(app)
     headers = {"X-Validatarr-Token": "tok"}
 
-    response = client.post(
-        "/api/radarr/import/confirm", json={"token": "bogus"}, headers=headers
-    )
+    response = client.post("/api/radarr/import/confirm", json={"token": "bogus"}, headers=headers)
     assert response.status_code == 404

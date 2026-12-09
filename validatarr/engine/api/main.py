@@ -61,7 +61,7 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel
 
-from validatarr.engine import auth, manual_import, scan, state
+from validatarr.engine import auth, manual_import, paths, scan, state
 from validatarr.engine.clients.jellyfin import JellyfinClient
 from validatarr.engine.clients.radarr import RadarrClient
 from validatarr.engine.clients.sonarr import SonarrClient
@@ -416,6 +416,15 @@ def create_app(
         async def import_preview(payload: ImportPreviewIn) -> dict:
             if not service_config.is_configured():
                 raise HTTPException(status_code=400, detail=f"{prefix} is not configured")
+            # The path-allowlist for this sink is just the configured
+            # staging area, not the *arr root-folder union build_plan
+            # uses — a manual-import folder is always a staging drop
+            # point, never a library path (docs/design/security.md 1a).
+            staging_roots = [config.engine.staging_path] if config.engine.staging_path else []
+            try:
+                paths.resolve_within(payload.folder, staging_roots)
+            except ValueError as exc:
+                raise HTTPException(status_code=400, detail=str(exc)) from exc
             async with httpx2.AsyncClient(transport=transport) as http_client:
                 client = client_cls(service_config.url, service_config.api_key, http_client)
                 preview = await manual_import.preview_import(client, payload.folder)

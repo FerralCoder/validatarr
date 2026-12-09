@@ -146,8 +146,15 @@ reviewable:
   that didn't work, then just the comment with no real check); per the
   standing rule in `AGENTS.md` against suppressing a scanning alert
   instead of fixing it, that history was dropped rather than kept
-  alongside the real fix. Manual-import's folder constrained to
-  `staging_path` lands the same way when #8 gets its own rebase.
+  alongside the real fix. Manual-import's folder is constrained the
+  same way on its own rebase (#8): `POST /api/{sonarr,radarr}/import/
+  preview` calls `resolve_within(payload.folder, [staging_path])` (just
+  the one configured staging area, not the *arr root-folder union —
+  a manual-import folder is always a staging drop point, never a
+  library path) before calling `manual_import.preview_import`, 400 on a
+  `ValueError`. An unset `staging_path` means an empty allowed-roots
+  list, not a wildcard — never substitute `""` in for it, since
+  `Path("").resolve()` is the engine process's cwd, not "nothing."
 
 Scoped to Sonarr/Radarr/Jellyfin, as already in `AppConfig` — kept in
 mind for extensibility (Whisparr/Lidarr/etc.), but no Whisparr-named
