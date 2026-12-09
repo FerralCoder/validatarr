@@ -67,20 +67,26 @@ Structure:
   from the Settings page's "Regenerate API key" button instead, the same
   way rotating a service API key is — takes effect immediately, no
   restart needed.
-- `engine.auth_password_hash` is a salted hash of the admin password set on
-  the Settings page, never the plaintext. **Not yet enforced as a login
-  requirement** — see `docs/design/security.md`; that's a separate,
-  in-progress change. Right now it's just stored.
+- `engine.auth_password_hash` is a salted hash of the admin password, never
+  the plaintext — required on first run before anything else is usable,
+  and the one credential that gates the browser (the GUI now requires
+  logging in; the MCP server keeps using `engine.local_token` as before).
+  See `docs/design/security.md` §1a.
 
 ## Setting it up
 
-The Settings page (linked from the dashboard, and reachable directly at
-`/setup`) is where `sonarr`/`radarr`/`jellyfin`/`engine` are actually
+On first run, with no admin password set yet, the only page reachable at
+all is a form to set one (`/auth/set-password`) — nothing else works
+until that's done. From there, log in (`/auth/login`) whenever the
+session expires or after a restart. Once logged in, the Settings page
+(`/setup`) is where `sonarr`/`radarr`/`jellyfin`/`engine` are actually
 edited — hand-editing `config.json` is no longer the only way. Jellyfin's
 URL, API key, and "enabled" checkbox, plus a staging area path, are
 required to leave the dashboard's "setup isn't complete" state; Sonarr and
 Radarr are optional. Saving writes the file and immediately pushes the new
-values to the running engine, so nothing needs to be restarted.
+values to the running engine, so nothing needs to be restarted. Changing
+the admin password from the Settings page requires entering the current
+one first.
 
 ## Notes
 
@@ -89,6 +95,5 @@ values to the running engine, so nothing needs to be restarted.
   not tracked by git and should never be copied into the repo.
 - Keys are never logged, and `GET /api/config` never returns them in full
   (`AppConfig.masked()`). The Settings page is the one exception — it
-  shows real values back to whoever can already reach it, since you need
-  to be able to read back what you just saved. Who can reach it at all is
-  exactly the gap `docs/design/security.md` tracks closing.
+  shows real values back to whoever is logged in, since you need to be
+  able to read back what you just saved.

@@ -1,35 +1,39 @@
 """FastAPI app: the engine's local HTTP API, and the GUI it serves from
 the same process (docs/design/architecture.md).
 
-Every *data* route requires the shared local token (docs/design/
-security.md) — enforced once, at the router level, via `_protected`
-below, so no individual route can forget it. A few deliberate
-exceptions, and why each is still safe:
+Every *data* route requires either the shared local token or a valid
+login session (docs/design/security.md §1a) — enforced once, at the
+router level, via `protected` below, so no individual route can forget
+it. A real login gate, replacing the previous "/setup is unprotected,
+same as /" stopgap: a browser gets a session cookie from `/auth/login`,
+which (unlike a custom header) survives plain `<a href>`/`<form>`
+navigation with no JS involved; the MCP server keeps using the token
+header exactly as before. Two exceptions remain, and why each is still
+safe:
 
-- `GET /` — serves the page shell with the token embedded in it. This
-  has to be reachable *without* already knowing the token, or nothing
-  could ever bootstrap. It's safe because the browser's same-origin
-  policy stops a cross-origin page's JavaScript from *reading* this
-  response even though the request itself can be sent — the token
-  can't actually be exfiltrated this way, provided this app never adds
-  permissive CORS headers (it doesn't). The page itself carries no data
-  beyond the token.
+- `GET /` — branches between the first-run password form, the login
+  form, the setup page, and the dashboard, so it has to be reachable
+  before any of those exist yet. The dashboard branch still embeds the
+  local token for htmx, exactly as before; the unauthenticated branches
+  (password/login forms) carry no real data.
 - `GET /static/*` — the vendored htmx.min.js has to load via a plain
-  `<script src=...>` tag before htmx exists to attach the token header
-  to anything. It's a public, non-sensitive asset file.
-- `GET|POST /setup` and `POST /setup/regenerate-token` — the
-  setup/settings page. A plain `<a href>`/`<form method=post>` can't
-  carry a custom header at all (only htmx-issued requests can, via
-  `hx-headers`), so a header-based dependency would make this
-  unreachable by ordinary navigation rather than actually protect it.
-  It's at the same trust level `/` already is — same-origin policy is
-  the only thing standing between a hostile page and these responses,
-  same as it already is for `/`'s embedded token. This is *not* a new
-  security decision; a real login gate replacing this is a later,
-  separate PR, tracked in docs/design/security.md.
+  `<script src=...>` tag before htmx exists to attach anything.  A
+  public, non-sensitive asset file.
 
-Everything else — every `/api/*` route and the `/gui/*` fragment routes
-that return real job data — stays behind the token.
+Everything else — every `/api/*` route, the setup page, and the
+`/gui/*` fragment routes — stays behind the token-or-session check.
+`/auth/*` routes are themselves unprotected (you can't log in while
+already required to be logged in), but `/auth/set-password` is
+self-closing (403s once a password exists) and both login routes are
+rate-limited per client IP.
+
+Also enforces the Origin/Referer check promised, but never
+implemented, in docs/design/security.md §1: any state-changing request
+carrying an `Origin`/`Referer` that doesn't match the engine's own
+origin is rejected, independent of the token/session check. A request
+with neither header (a non-browser client, e.g. the MCP server) is
+unaffected — this specifically defends against a browser acting on
+behalf of a hostile page, not against other kinds of clients.
 
 This is the thin-slice API layer per docs/design/testing-ci.md's "First
 prototype's scope": enough to actually start a job and watch it finish
@@ -44,9 +48,10 @@ from __future__ import annotations
 import secrets
 import threading
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from fastapi import APIRouter, Depends, FastAPI, Form, Header, HTTPException, Request
-from fastapi.responses import HTMLResponse
+from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel
@@ -55,8 +60,10 @@ from validatarr.engine import auth, state
 from validatarr.engine.config import AppConfig, save_config
 from validatarr.engine.job_queue import run_job
 from validatarr.engine.models import Job, JobStatus, Mode, PlanEntry
+from validatarr.engine.sessions import SESSION_EXPIRY, LoginLockout, SessionStore
 
 _GUI_DIR = Path(__file__).parent.parent / "gui"
+_SESSION_COOKIE_NAME = "validatarr_session"
 
 
 class PlanEntryIn(BaseModel):
@@ -74,17 +81,34 @@ class JobIn(BaseModel):
     entries: list[PlanEntryIn]
 
 
-def _verify_token_dependency(config: AppConfig):
+def _authenticated_dependency(config: AppConfig, session_store: SessionStore):
     # Reads config.engine.local_token live on every call, rather than
     # capturing it once — /setup/regenerate-token changes it without a
     # restart, and a stale captured value would silently keep accepting
     # the old (just-regenerated-away) token until the process restarted.
-    async def _verify(x_validatarr_token: str | None = Header(default=None)) -> None:
+    async def _verify(
+        request: Request,
+        x_validatarr_token: str | None = Header(default=None),
+    ) -> None:
         expected_token = config.engine.local_token or ""
-        if not expected_token or x_validatarr_token != expected_token:
-            raise HTTPException(status_code=401, detail="missing or invalid local token")
+        if expected_token and x_validatarr_token == expected_token:
+            return
+        if session_store.validate(request.cookies.get(_SESSION_COOKIE_NAME)):
+            return
+        raise HTTPException(status_code=401, detail="authentication required")
 
     return _verify
+
+
+def _set_session_cookie(response: Response, request: Request, session_id: str) -> None:
+    response.set_cookie(
+        _SESSION_COOKIE_NAME,
+        session_id,
+        httponly=True,
+        samesite="lax",
+        secure=request.url.scheme == "https",
+        max_age=int(SESSION_EXPIRY.total_seconds()),
+    )
 
 
 def create_app(
@@ -98,21 +122,101 @@ def create_app(
     templates = Jinja2Templates(directory=str(_GUI_DIR / "templates"))
     app.mount("/static", StaticFiles(directory=str(_GUI_DIR / "static")), name="static")
 
-    token_dependency = _verify_token_dependency(config)
-    protected = APIRouter(dependencies=[Depends(token_dependency)])
+    session_store = SessionStore()
+    login_lockout = LoginLockout()
+    auth_dependency = _authenticated_dependency(config, session_store)
+    protected = APIRouter(dependencies=[Depends(auth_dependency)])
 
-    # --- unprotected: the one bootstrap exception, explained above ----
+    _STATE_CHANGING_METHODS = {"POST", "PUT", "PATCH", "DELETE"}
+
+    @app.middleware("http")
+    async def _check_origin(request: Request, call_next):  # type: ignore[no-untyped-def]
+        if request.method in _STATE_CHANGING_METHODS:
+            origin = request.headers.get("origin") or request.headers.get("referer")
+            if origin is not None:
+                # Compare parsed scheme+host+port, not a raw string
+                # prefix — "http://testserver.evil.com".startswith(
+                # "http://testserver") is true, so a naive prefix check
+                # would let a look-alike host through.
+                actual = urlsplit(origin)
+                if (actual.scheme, actual.netloc) != (request.url.scheme, request.url.netloc):
+                    return HTMLResponse("origin mismatch", status_code=403)
+        return await call_next(request)
+
+    # --- unprotected: GET / branches between whichever of the first-run
+    # password form, login form, setup page, or dashboard currently
+    # applies; /static is the other bootstrap exception, explained
+    # above. ------------------------------------------------------------
 
     @app.get("/", response_class=HTMLResponse)
     async def index(request: Request) -> HTMLResponse:
+        if not config.engine.auth_password_hash:
+            return templates.TemplateResponse(request, "setup_password.html", {"errors": []})
+        if not session_store.validate(request.cookies.get(_SESSION_COOKIE_NAME)):
+            return templates.TemplateResponse(request, "login.html", {"errors": []})
+        if not config.is_fully_configured():
+            return RedirectResponse(url="/setup", status_code=303)
         return templates.TemplateResponse(
             request,
             "index.html",
             {
                 "local_token": config.engine.local_token or "",
-                "fully_configured": config.is_fully_configured(),
+                "fully_configured": True,
             },
         )
+
+    # --- /auth/*: login/logout/first-run password set-up. Unprotected
+    # by design (you can't require a session to create the session),
+    # but /auth/set-password is self-closing and both password-checking
+    # routes are rate-limited per client IP. ---------------------------
+
+    @app.post("/auth/set-password", response_class=HTMLResponse)
+    async def set_password(request: Request, password: str = Form("")) -> Response:
+        if config.engine.auth_password_hash:
+            raise HTTPException(status_code=403, detail="admin password already set")
+        if not password:
+            return templates.TemplateResponse(
+                request,
+                "setup_password.html",
+                {"errors": ["A password is required."]},
+                status_code=400,
+            )
+        config.engine.auth_password_hash = auth.hash_password(password)
+        save_config(config, config_path)
+        response = RedirectResponse(url="/", status_code=303)
+        _set_session_cookie(response, request, session_store.create())
+        return response
+
+    @app.post("/auth/login", response_class=HTMLResponse)
+    async def login(request: Request, password: str = Form("")) -> Response:
+        client_key = request.client.host if request.client else "unknown"
+        if login_lockout.is_locked(client_key):
+            return templates.TemplateResponse(
+                request,
+                "login.html",
+                {"errors": ["Too many attempts. Try again in a minute."]},
+                status_code=429,
+            )
+        stored_hash = config.engine.auth_password_hash or ""
+        if not stored_hash or not auth.verify_password(password, stored_hash):
+            login_lockout.record_failure(client_key)
+            return templates.TemplateResponse(
+                request, "login.html", {"errors": ["Incorrect password."]}, status_code=401
+            )
+        login_lockout.record_success(client_key)
+        if auth.needs_rehash(stored_hash):
+            config.engine.auth_password_hash = auth.hash_password(password)
+            save_config(config, config_path)
+        response = RedirectResponse(url="/", status_code=303)
+        _set_session_cookie(response, request, session_store.create())
+        return response
+
+    @app.post("/auth/logout")
+    async def logout(request: Request) -> Response:
+        session_store.drop(request.cookies.get(_SESSION_COOKIE_NAME))
+        response = RedirectResponse(url="/", status_code=303)
+        response.delete_cookie(_SESSION_COOKIE_NAME)
+        return response
 
     # --- protected: everything that touches real data -----------------
 
@@ -124,17 +228,12 @@ def create_app(
     async def get_config() -> dict:
         return config.masked()
 
-    # --- setup/settings page: unprotected, same as "/" above, not a new
-    # access-control decision — a real login gate is a later stacked PR.
-    # It has to be reachable via a plain browser link/form post, which
-    # can't carry the X-Validatarr-Token header at all (only htmx-issued
-    # requests, driven by hx-headers, can do that) — so putting it behind
-    # the header-based `protected` router would make it unreachable by
-    # ordinary navigation, not actually "protected." It already shows
-    # the real, unmasked config, same trust level "/" already carries by
-    # embedding the raw token in its page source. --------------------
+    # --- setup/settings page: now genuinely protected — a session
+    # cookie (unlike the token header) survives plain browser navigation
+    # and form submission, so there's no longer a reason to carve this
+    # out as an exception. --------------------------------------------
 
-    @app.get("/setup", response_class=HTMLResponse)
+    @protected.get("/setup", response_class=HTMLResponse)
     async def setup_form(request: Request) -> HTMLResponse:
         return templates.TemplateResponse(
             request,
@@ -142,7 +241,7 @@ def create_app(
             {"config": config, "local_token": config.engine.local_token or "", "errors": []},
         )
 
-    @app.post("/setup", response_class=HTMLResponse)
+    @protected.post("/setup", response_class=HTMLResponse)
     async def setup_save(
         request: Request,
         jellyfin_enabled: bool = Form(False),
@@ -157,6 +256,7 @@ def create_app(
         staging_path: str = Form(""),
         ffmpeg_path_override: str = Form("", alias="ffmpeg_path"),
         ffprobe_path_override: str = Form("", alias="ffprobe_path"),
+        current_password: str = Form(""),
         new_password: str = Form(""),
     ) -> HTMLResponse:
         errors = []
@@ -164,6 +264,10 @@ def create_app(
             errors.append("Jellyfin must be enabled, with a URL and API key, to continue.")
         if not staging_path:
             errors.append("A staging area path is required.")
+        if new_password and not auth.verify_password(
+            current_password, config.engine.auth_password_hash or ""
+        ):
+            errors.append("Current password is incorrect.")
         if errors:
             return templates.TemplateResponse(
                 request,
@@ -198,7 +302,7 @@ def create_app(
             {"config": config, "local_token": config.engine.local_token or "", "errors": []},
         )
 
-    @app.post("/setup/regenerate-token", response_class=HTMLResponse)
+    @protected.post("/setup/regenerate-token", response_class=HTMLResponse)
     async def regenerate_token(request: Request) -> HTMLResponse:
         config.engine.local_token = secrets.token_urlsafe(32)
         save_config(config, config_path)

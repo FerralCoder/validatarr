@@ -57,8 +57,10 @@
 
     <section>
       <h2>Admin password</h2>
+      <label>Current password <input type="password" name="current_password"></label><br>
       <label>New password <input type="password" name="new_password"></label>
-      <p>Leave blank to keep the current password.</p>
+      <p>Leave the new-password field blank to keep the current password.
+      Current password is only required when changing it.</p>
     </section>
 
     <section>
@@ -75,5 +77,6 @@
   </form>
 
   <p><a href="/">Exit setup</a></p>
+  <form method="post" action="/auth/logout"><button type="submit">Log out</button></form>
 </body>
 </html>
