@@ -109,7 +109,10 @@ def load_config(path: Path | None = None) -> AppConfig:
     target = path or config_path()
     if not target.exists():
         return AppConfig()
-    with target.open("r", encoding="utf-8") as f:
+    # utf-8-sig tolerates a leading UTF-8 BOM (e.g. from hand-editing
+    # this file in Notepad on Windows) while reading a BOM-less file
+    # identically to plain utf-8.
+    with target.open("r", encoding="utf-8-sig") as f:
         raw = json.load(f)
     return AppConfig.model_validate(raw)
 

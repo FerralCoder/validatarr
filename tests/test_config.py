@@ -39,6 +39,17 @@ def test_save_then_load_round_trips(tmp_path: Path) -> None:
     assert loaded.is_fully_configured() is True
 
 
+def test_load_tolerates_a_leading_utf8_bom(tmp_path: Path) -> None:
+    # Notepad on Windows saves UTF-8 files with a BOM by default, and
+    # config.json is documented as hand-editable (docs/user/configuration.md).
+    path = tmp_path / "config.json"
+    path.write_bytes(b"\xef\xbb\xbf" + b'{"engine": {"port": 9000}}')
+
+    config = load_config(path)
+
+    assert config.engine.port == 9000
+
+
 def test_save_is_atomic_no_leftover_tmp_file(tmp_path: Path) -> None:
     path = tmp_path / "config.json"
     save_config(AppConfig(), path)

@@ -33,6 +33,20 @@ def test_opt_in_folders_missing_file_returns_empty_list(tmp_path: Path) -> None:
     assert state.load_opt_in_folders(tmp_path) == []
 
 
+def test_opt_in_folders_tolerates_a_leading_utf8_bom(tmp_path: Path) -> None:
+    # These files are documented as human-inspectable (state.py's module
+    # docstring); Notepad on Windows saves UTF-8 files with a BOM by
+    # default.
+    path = state.opt_in_folders_path(tmp_path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    body = b'[{"path": "/media/TV/ShowA", "crf": 25, "preset": "medium"}]'
+    path.write_bytes(b"\xef\xbb\xbf" + body)
+
+    loaded = state.load_opt_in_folders(tmp_path)
+
+    assert loaded == [OptInFolder(path="/media/TV/ShowA", crf=25, preset="medium")]
+
+
 def test_held_files_round_trip(tmp_path: Path) -> None:
     held = [
         HeldFile(
