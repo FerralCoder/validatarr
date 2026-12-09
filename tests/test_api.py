@@ -10,18 +10,34 @@ import subprocess
 import time
 from pathlib import Path
 
+import httpx2
 import pytest
 from fastapi.testclient import TestClient
 
 from validatarr.engine.api.main import create_app
 from validatarr.engine.auth import hash_password, needs_rehash, verify_password
-from validatarr.engine.config import AppConfig, EngineConfig, load_config
+from validatarr.engine.config import AppConfig, EngineConfig, ServiceConfig, load_config
+
+
+def _jellyfin_library_transport(*roots: str) -> httpx2.MockTransport:
+    """A mocked Jellyfin reporting `roots` as its library locations —
+    the path-allowlist's source of truth for /api/jobs (docs/design/
+    security.md §1a). Covers the fixed test folders ("/media/x" etc.)
+    used throughout this file that aren't testing the allowlist itself.
+    """
+    libraries = [{"Name": "lib", "Locations": list(roots)}]
+    return httpx2.MockTransport(lambda request: httpx2.Response(200, json=libraries))
 
 
 @pytest.fixture
 def app_and_client(tmp_path: Path):
-    config = AppConfig(engine=EngineConfig(local_token="test-token-123"))
-    app = create_app(config, base_dir=tmp_path)
+    config = AppConfig(
+        engine=EngineConfig(local_token="test-token-123"),
+        jellyfin=ServiceConfig(url="http://jf", api_key="jfkey", enabled=True),
+    )
+    app = create_app(
+        config, base_dir=tmp_path, jellyfin_transport=_jellyfin_library_transport("/media")
+    )
     client = TestClient(app)
     return client
 
@@ -106,8 +122,15 @@ def test_create_job_scans_real_folder(tmp_path: Path) -> None:
         text=True,
         check=True,
     )
-    config = AppConfig(engine=EngineConfig(local_token="tok"))
-    app = create_app(config, base_dir=tmp_path / "state")
+    config = AppConfig(
+        engine=EngineConfig(local_token="tok"),
+        jellyfin=ServiceConfig(url="http://jf", api_key="jfkey", enabled=True),
+    )
+    app = create_app(
+        config,
+        base_dir=tmp_path / "state",
+        jellyfin_transport=_jellyfin_library_transport(str(tmp_path)),
+    )
     client = TestClient(app)
     headers = {"X-Validatarr-Token": "tok"}
 
@@ -513,9 +536,14 @@ def test_start_job_runs_to_completion_end_to_end(tmp_path: Path) -> None:
         check=True,
     )
 
-    config = AppConfig(engine=EngineConfig(local_token="tok"))
+    config = AppConfig(
+        engine=EngineConfig(local_token="tok"),
+        jellyfin=ServiceConfig(url="http://jf", api_key="jfkey", enabled=True),
+    )
     state_dir = tmp_path / "state"
-    app = create_app(config, base_dir=state_dir)
+    app = create_app(
+        config, base_dir=state_dir, jellyfin_transport=_jellyfin_library_transport(str(tmp_path))
+    )
     client = TestClient(app)
     headers = {"X-Validatarr-Token": "tok"}
 

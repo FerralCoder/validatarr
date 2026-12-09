@@ -99,7 +99,7 @@ def test_build_plan_scans_recursively_and_checks_clean_file(
     clip = nested / "ep1.mkv"
     clip.write_bytes(clean_clip_bytes)
 
-    entries = build_plan(str(tmp_path), base_dir=tmp_path / "state")
+    entries = build_plan(str(tmp_path), base_dir=tmp_path / "state", allowed_roots=[str(tmp_path)])
 
     assert len(entries) == 1
     assert entries[0].path == str(clip)
@@ -113,7 +113,7 @@ def test_build_plan_ignores_non_media_files(tmp_path: Path, clean_clip_bytes: by
     (tmp_path / "poster.jpg").write_bytes(b"not a real image, doesn't matter")
     (tmp_path / "notes.txt").write_text("hello")
 
-    entries = build_plan(str(tmp_path), base_dir=tmp_path / "state")
+    entries = build_plan(str(tmp_path), base_dir=tmp_path / "state", allowed_roots=[str(tmp_path)])
 
     assert [e.path for e in entries] == [str(tmp_path / "clip.mkv")]
 
@@ -124,7 +124,7 @@ def test_build_plan_strips_foreign_audio_when_not_opted_in(
     clip = tmp_path / "clip.mkv"
     clip.write_bytes(multi_audio_clip_bytes)
 
-    entries = build_plan(str(tmp_path), base_dir=tmp_path / "state")
+    entries = build_plan(str(tmp_path), base_dir=tmp_path / "state", allowed_roots=[str(tmp_path)])
 
     assert len(entries) == 1
     assert entries[0].mode == Mode.STRIP
@@ -141,7 +141,7 @@ def test_build_plan_encodes_when_folder_is_opted_in_and_eligible(
         [OptInFolder(path=str(tmp_path), crf=22, preset="slow")], tmp_path / "state"
     )
 
-    entries = build_plan(str(tmp_path), base_dir=tmp_path / "state")
+    entries = build_plan(str(tmp_path), base_dir=tmp_path / "state", allowed_roots=[str(tmp_path)])
 
     assert len(entries) == 1
     assert entries[0].mode == Mode.ENCODE
@@ -171,12 +171,12 @@ def test_build_plan_skips_held_file_until_it_changes(
         base_dir,
     )
 
-    assert build_plan(str(tmp_path), base_dir=base_dir) == []
+    assert build_plan(str(tmp_path), base_dir=base_dir, allowed_roots=[str(tmp_path)]) == []
 
     # The file gets replaced in place (different size) — scan.py should
     # stop skipping it, per models.HeldFile.is_stale.
     clip.write_bytes(clean_clip_bytes + b"\x00" * 1024)
-    entries = build_plan(str(tmp_path), base_dir=base_dir)
+    entries = build_plan(str(tmp_path), base_dir=base_dir, allowed_roots=[str(tmp_path)])
     assert len(entries) == 1
     assert entries[0].path == str(clip)
 
@@ -197,7 +197,7 @@ def test_build_plan_drops_held_record_for_a_deleted_file(tmp_path: Path) -> None
         base_dir,
     )
 
-    assert build_plan(str(tmp_path), base_dir=base_dir) == []
+    assert build_plan(str(tmp_path), base_dir=base_dir, allowed_roots=[str(tmp_path)]) == []
     assert state.load_held_files(base_dir) == []
 
 
@@ -205,7 +205,7 @@ def test_build_plan_marks_unprobeable_file_as_failed_entry(tmp_path: Path) -> No
     bogus = tmp_path / "clip.mkv"
     bogus.write_bytes(b"not actually a video file")
 
-    entries = build_plan(str(tmp_path), base_dir=tmp_path / "state")
+    entries = build_plan(str(tmp_path), base_dir=tmp_path / "state", allowed_roots=[str(tmp_path)])
 
     assert len(entries) == 1
     assert entries[0].status == PlanEntryStatus.FAILED
@@ -213,7 +213,14 @@ def test_build_plan_marks_unprobeable_file_as_failed_entry(tmp_path: Path) -> No
 
 
 def test_build_plan_over_nonexistent_folder_is_empty(tmp_path: Path) -> None:
-    assert build_plan(str(tmp_path / "does-not-exist"), base_dir=tmp_path / "state") == []
+    assert (
+        build_plan(
+            str(tmp_path / "does-not-exist"),
+            base_dir=tmp_path / "state",
+            allowed_roots=[str(tmp_path)],
+        )
+        == []
+    )
 
 
 def test_build_plan_uses_configured_track_rules(
@@ -224,7 +231,9 @@ def test_build_plan_uses_configured_track_rules(
     config = AppConfig()
     config.track_rules.keep_languages = ["fra"]  # flip the default keep-list
 
-    entries = build_plan(str(tmp_path), config=config, base_dir=tmp_path / "state")
+    entries = build_plan(
+        str(tmp_path), config=config, base_dir=tmp_path / "state", allowed_roots=[str(tmp_path)]
+    )
 
     assert entries[0].mode == Mode.STRIP
     assert entries[0].keep_audio == [2]  # fra

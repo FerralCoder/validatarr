@@ -50,6 +50,7 @@ import threading
 from pathlib import Path
 from urllib.parse import urlsplit
 
+import httpx2
 from fastapi import APIRouter, Depends, FastAPI, Form, Header, HTTPException, Request
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
@@ -57,6 +58,9 @@ from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel
 
 from validatarr.engine import auth, scan, state
+from validatarr.engine.clients.jellyfin import JellyfinClient
+from validatarr.engine.clients.radarr import RadarrClient
+from validatarr.engine.clients.sonarr import SonarrClient
 from validatarr.engine.config import AppConfig, save_config
 from validatarr.engine.job_queue import run_job
 from validatarr.engine.models import Job, JobStatus
@@ -106,6 +110,9 @@ def create_app(
     ffmpeg_path: str = "ffmpeg",
     ffprobe_path: str = "ffprobe",
     config_path: Path | None = None,
+    sonarr_transport: httpx2.AsyncBaseTransport | None = None,
+    radarr_transport: httpx2.AsyncBaseTransport | None = None,
+    jellyfin_transport: httpx2.AsyncBaseTransport | None = None,
 ) -> FastAPI:
     app = FastAPI(title="Validatarr Engine")
     templates = Jinja2Templates(directory=str(_GUI_DIR / "templates"))
@@ -301,12 +308,41 @@ def create_app(
             {"config": config, "local_token": config.engine.local_token or "", "errors": []},
         )
 
+    async def _active_service_roots() -> list[str]:
+        """The path-allowlist's source of truth: every currently active
+        (`enabled and is_configured()`) service's own root/library
+        paths, fetched live rather than cached — same reasoning as the
+        token being read live in `_authenticated_dependency` above.
+        """
+        roots: list[str] = []
+        if config.sonarr.is_active():
+            async with httpx2.AsyncClient(transport=sonarr_transport) as http_client:
+                client = SonarrClient(config.sonarr.url, config.sonarr.api_key, http_client)
+                roots.extend(await client.get_root_folders())
+        if config.radarr.is_active():
+            async with httpx2.AsyncClient(transport=radarr_transport) as http_client:
+                client = RadarrClient(config.radarr.url, config.radarr.api_key, http_client)
+                roots.extend(await client.get_root_folders())
+        if config.jellyfin.is_active():
+            async with httpx2.AsyncClient(transport=jellyfin_transport) as http_client:
+                client = JellyfinClient(config.jellyfin.url, config.jellyfin.api_key, http_client)
+                roots.extend(await client.get_library_paths())
+        return roots
+
     @protected.post("/api/jobs", status_code=201)
     async def create_job(job_in: JobIn) -> dict:
+        allowed_roots = await _active_service_roots()
         job = Job.new(folder=job_in.folder)
-        job.entries = scan.build_plan(
-            job_in.folder, config, base_dir, ffprobe_path=ffprobe_path
-        )
+        try:
+            job.entries = scan.build_plan(
+                job_in.folder,
+                config,
+                base_dir,
+                ffprobe_path=ffprobe_path,
+                allowed_roots=allowed_roots,
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
         state.save_job(job, base_dir)
         return job.model_dump(mode="json")
 
