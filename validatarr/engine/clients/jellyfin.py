@@ -36,5 +36,17 @@ class JellyfinClient:
         response.raise_for_status()
         return response.json()
 
+    async def get_library_paths(self) -> list[str]:
+        """Every configured library's filesystem path(s), flattened
+        across libraries. Load-bearing for the path allowlist
+        (docs/design/security.md 1a, PR #3) when no Sonarr/Radarr is
+        active — Jellyfin is the one media server this project always
+        requires, so its own reported paths are the allowlist's
+        fallback source, not a stretch-goal convenience.
+        """
+        response = await self.get("/Library/VirtualFolders")
+        response.raise_for_status()
+        return [path for library in response.json() for path in library["Locations"]]
+
     async def aclose(self) -> None:
         await self._client.aclose()

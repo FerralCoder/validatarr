@@ -30,5 +30,17 @@ class RadarrClient:
         response.raise_for_status()
         return response.json()
 
+    async def get_root_folders(self) -> list[str]:
+        """The configured library root paths — the path-allowlist
+        (docs/design/security.md 1a, PR #3) treats these as scan-safe,
+        unioned with every other active service's own roots. No
+        `remote_path_mappings()` translation applied here; see
+        validatarr/engine/paths.py's module docstring for why that's a
+        known, separate limitation.
+        """
+        response = await self.get("/api/v3/rootfolder")
+        response.raise_for_status()
+        return [entry["path"] for entry in response.json()]
+
     async def aclose(self) -> None:
         await self._client.aclose()
