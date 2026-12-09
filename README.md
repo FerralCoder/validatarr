@@ -47,17 +47,20 @@ why that's safe), so no manual setup is needed to use the GUI.
 ## Building the executable
 
 A standalone single-file executable (PyInstaller) is also available —
-no Python install needed to run it afterward:
+no Python install needed to run it afterward. Works from a completely
+fresh checkout (creates `.venv` itself if it doesn't already exist):
 
 ```bash
-.venv/bin/pip install -e ".[packaging]"
 packaging/build.sh      # Linux/WSL/macOS
-# or on native Windows:
-packaging\build.ps1
 ```
 
-Produces `dist/validatarr` (or `dist/validatarr.exe` on Windows). This
-also builds automatically on every push/PR in CI (`build-exe` job in
+```powershell
+packaging\build.ps1     # native Windows
+```
+
+Produces `dist/validatarr` (or `dist/validatarr.exe` on Windows) —
+then just run it, and open `http://127.0.0.1:8787/`. This also builds
+automatically on every push/PR in CI (`build-exe` job in
 `.github/workflows/ci.yml`) so a packaging break is caught immediately,
 and a maintainer can manually trigger
 [`.github/workflows/release.yml`](.github/workflows/release.yml) from
