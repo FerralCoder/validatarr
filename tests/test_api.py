@@ -7,6 +7,7 @@ synthetic clip for the one end-to-end test.
 from __future__ import annotations
 
 import subprocess
+import sys
 import time
 from pathlib import Path
 
@@ -596,10 +597,20 @@ def test_import_preview_outside_staging_path_is_400(tmp_path: Path) -> None:
     assert response.status_code == 400
 
 
+@pytest.mark.skipif(
+    sys.platform == "win32",
+    reason=(
+        "Confirmed on windows-latest CI (PR #8, run 48238230877): this "
+        "two-node symlink loop doesn't make Path.resolve() raise at all "
+        "on Windows, so the request proceeds past the allowlist check "
+        "instead of 400ing — see the matching skip in tests/test_paths.py."
+    ),
+)
 def test_import_preview_with_unresolvable_folder_is_400_not_500(tmp_path: Path) -> None:
-    # A symlink loop makes Path.resolve() raise OSError, not ValueError
-    # — the route must catch that too, or a pathological folder string
-    # surfaces as an unhandled 500 instead of a clean 400.
+    # A symlink loop makes Path.resolve() raise RuntimeError, not
+    # ValueError — resolve_within normalizes that to ValueError so the
+    # route's existing `except ValueError` catches it too, instead of a
+    # pathological folder string surfacing as an unhandled 500.
     staging = tmp_path / "staging"
     staging.mkdir()
     loop_a = staging / "loop_a"

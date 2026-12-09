@@ -6,6 +6,7 @@ security.md 1a, PR #3).
 from __future__ import annotations
 
 import os
+import sys
 from pathlib import Path
 
 import pytest
@@ -55,6 +56,18 @@ def test_a_symlink_escaping_the_allowed_root_is_rejected(tmp_path: Path) -> None
         resolve_within(str(escape), [str(allowed)])
 
 
+@pytest.mark.skipif(
+    sys.platform == "win32",
+    reason=(
+        "Confirmed on windows-latest CI (PR #8, run 48238230877): this "
+        "two-node symlink loop doesn't make Path.resolve() raise at all "
+        "on Windows, unlike POSIX's ELOOP. Whether that's because "
+        "Windows' reparse-point resolution caps depth without erroring, "
+        "or something else, is unconfirmed — the RuntimeError-wrapping "
+        "behavior this test guards against is a POSIX-pathlib quirk "
+        "either way, so there's nothing platform-specific to assert here."
+    ),
+)
 def test_a_symlink_loop_raises_valueerror_not_runtimeerror(tmp_path: Path) -> None:
     # resolve() itself does a real filesystem walk before the allowlist
     # loop ever runs, and wraps ELOOP in RuntimeError (not OSError) —
