@@ -32,6 +32,14 @@ For the project's architecture and design rationale, start at
   underlying issue. For any such alert, either fix the real problem, or lay
   out the justification for the user so *they* can dismiss it themselves —
   dismissal is their call, not something to do unasked or on their behalf.
+- **Close every discovered test gap with a new test, not just a fix.**
+  Whenever a bug surfaces that the existing suite should have caught but
+  didn't (a crash reported by the user, a bug found while investigating
+  something else, a gap noticed while fixing a related bug elsewhere), add
+  a regression test that would have caught it before writing the fix itself,
+  and check for the same gap pattern elsewhere in the codebase. A fix without
+  a test leaves the same class of bug free to resurface or recur in another
+  file.
 
 ## Platform support
 
