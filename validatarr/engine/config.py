@@ -66,13 +66,18 @@ class AppConfig(BaseModel):
 
         A media server (today, just Jellyfin — more may be supported
         later) is the one required piece; Sonarr/Radarr are optional
-        additions a user may or may not run. A staging path is also
-        required, since manual-import needs somewhere to validate
+        additions a user may or may not run. A staging path is only
+        required when Sonarr or Radarr is active — it exists purely as
+        the manual-import allowlist root (`validatarr/engine/api/
+        main.py`'s import-preview route), which isn't reachable at all
+        in a Jellyfin-only setup, so there's nothing for it to validate
         against. Used by the GUI to decide whether to show the setup
         form instead of the normal dashboard (docs/user/configuration.md,
         "Setting it up").
         """
-        return self.jellyfin.is_active() and bool(self.engine.staging_path)
+        any_arr_active = self.sonarr.is_active() or self.radarr.is_active()
+        staging_ready = bool(self.engine.staging_path) if any_arr_active else True
+        return self.jellyfin.is_active() and staging_ready
 
     def masked(self) -> dict:
         """A dict safe to return from GET /api/config or log.

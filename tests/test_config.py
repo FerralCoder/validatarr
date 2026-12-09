@@ -130,9 +130,30 @@ def test_is_fully_configured_false_when_jellyfin_configured_but_not_enabled() ->
     assert config.is_fully_configured() is False
 
 
-def test_is_fully_configured_false_without_staging_path() -> None:
+def test_is_fully_configured_true_without_staging_path_when_no_arr_active() -> None:
+    # staging_path only exists for manual-import's allowlist, which isn't
+    # reachable at all without Sonarr/Radarr — nothing for it to guard
+    # in a Jellyfin-only setup, so it shouldn't block the wizard.
     config = AppConfig(
         jellyfin=ServiceConfig(url="http://host:8096", api_key="jk", enabled=True),
+    )
+    assert config.sonarr.is_configured() is False
+    assert config.radarr.is_configured() is False
+    assert config.is_fully_configured() is True
+
+
+def test_is_fully_configured_false_when_sonarr_active_without_staging_path() -> None:
+    config = AppConfig(
+        jellyfin=ServiceConfig(url="http://host:8096", api_key="jk", enabled=True),
+        sonarr=ServiceConfig(url="http://host:8989", api_key="sk", enabled=True),
+    )
+    assert config.is_fully_configured() is False
+
+
+def test_is_fully_configured_false_when_radarr_active_without_staging_path() -> None:
+    config = AppConfig(
+        jellyfin=ServiceConfig(url="http://host:8096", api_key="jk", enabled=True),
+        radarr=ServiceConfig(url="http://host:7878", api_key="rk", enabled=True),
     )
     assert config.is_fully_configured() is False
 
