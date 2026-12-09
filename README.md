@@ -42,7 +42,12 @@ explicitly via `engine.ffmpeg_path`/`engine.ffprobe_path` in
 
 Then open `http://127.0.0.1:<port>/` — the page embeds the local token
 itself (see [`docs/design/security.md`](docs/design/security.md) for
-why that's safe), so no manual setup is needed to use the GUI.
+why that's safe), so no manual setup is needed to use the GUI. From
+there, **Settings** (`/setup`) is where Sonarr/Radarr/Jellyfin, the
+staging path, and the admin password are actually configured — see
+[`docs/user/configuration.md`](docs/user/configuration.md). That page
+has no login gate yet; see `docs/design/security.md`'s §1a for why, and
+the in-progress fix.
 
 ## Building the executable
 

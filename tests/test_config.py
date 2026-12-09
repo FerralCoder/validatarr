@@ -30,8 +30,8 @@ def test_save_then_load_round_trips(tmp_path: Path) -> None:
     original = AppConfig(
         sonarr=ServiceConfig(url="http://host:8989", api_key="sk"),
         radarr=ServiceConfig(url="http://host:7878", api_key="rk"),
-        jellyfin=ServiceConfig(url="http://host:8096", api_key="jk"),
-        engine=EngineConfig(port=9000),
+        jellyfin=ServiceConfig(url="http://host:8096", api_key="jk", enabled=True),
+        engine=EngineConfig(port=9000, staging_path="/media/staging"),
     )
     save_config(original, path)
     loaded = load_config(path)
@@ -95,12 +95,14 @@ def test_load_or_initialize_config_creates_token_on_first_run(
 def test_masked_never_shows_real_secrets(tmp_path: Path) -> None:
     config = AppConfig(
         sonarr=ServiceConfig(url="http://host:8989", api_key="supersecretkey"),
+        engine=EngineConfig(auth_password_hash="pbkdf2_sha512$1$salt$hash"),
     )
     config = ensure_local_token(config, tmp_path / "config.json")
 
     masked = config.masked()
     assert "supersecretkey" not in str(masked)
     assert config.engine.local_token not in str(masked["engine"]["local_token"])
+    assert "pbkdf2_sha512$1$salt$hash" not in str(masked)
     # The url itself is not a secret and should still be visible.
     assert masked["sonarr"]["url"] == "http://host:8989"
 
@@ -112,10 +114,40 @@ def test_service_config_is_configured_requires_both_fields() -> None:
     assert ServiceConfig(url="http://x", api_key="k").is_configured() is True
 
 
-def test_is_fully_configured_true_when_all_required_services_set() -> None:
+def test_is_fully_configured_true_when_jellyfin_active_and_staging_path_set() -> None:
     config = AppConfig(
-        sonarr=ServiceConfig(url="http://host:8989", api_key="sk"),
-        radarr=ServiceConfig(url="http://host:7878", api_key="rk"),
-        jellyfin=ServiceConfig(url="http://host:8096", api_key="jk"),
+        jellyfin=ServiceConfig(url="http://host:8096", api_key="jk", enabled=True),
+        engine=EngineConfig(staging_path="/media/staging"),
     )
     assert config.is_fully_configured() is True
+
+
+def test_is_fully_configured_false_when_jellyfin_configured_but_not_enabled() -> None:
+    config = AppConfig(
+        jellyfin=ServiceConfig(url="http://host:8096", api_key="jk", enabled=False),
+        engine=EngineConfig(staging_path="/media/staging"),
+    )
+    assert config.is_fully_configured() is False
+
+
+def test_is_fully_configured_false_without_staging_path() -> None:
+    config = AppConfig(
+        jellyfin=ServiceConfig(url="http://host:8096", api_key="jk", enabled=True),
+    )
+    assert config.is_fully_configured() is False
+
+
+def test_is_fully_configured_does_not_require_sonarr_or_radarr() -> None:
+    config = AppConfig(
+        jellyfin=ServiceConfig(url="http://host:8096", api_key="jk", enabled=True),
+        engine=EngineConfig(staging_path="/media/staging"),
+    )
+    assert config.sonarr.is_configured() is False
+    assert config.radarr.is_configured() is False
+    assert config.is_fully_configured() is True
+
+
+def test_service_config_is_active_requires_enabled_and_configured() -> None:
+    assert ServiceConfig(url="http://x", api_key="k").is_active() is False
+    assert ServiceConfig(url="http://x", api_key="k", enabled=True).is_active() is True
+    assert ServiceConfig(enabled=True).is_active() is False
