@@ -69,7 +69,10 @@ def _write_json_atomic(path: Path, data: object) -> None:
 def _read_json(path: Path) -> object | None:
     if not path.exists():
         return None
-    with path.open("r", encoding="utf-8") as f:
+    # utf-8-sig tolerates a leading UTF-8 BOM (e.g. from hand-editing
+    # one of these human-inspectable files in Notepad on Windows) while
+    # reading a BOM-less file identically to plain utf-8.
+    with path.open("r", encoding="utf-8-sig") as f:
         return json.load(f)
 
 

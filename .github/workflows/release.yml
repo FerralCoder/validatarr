@@ -36,7 +36,7 @@ jobs:
       - name: Build executable
         run: pyinstaller --noconfirm packaging/validatarr.spec
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: validatarr-${{ matrix.os }}
           path: |
@@ -50,7 +50,7 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           pattern: validatarr-*
           path: dist
@@ -65,7 +65,7 @@ jobs:
             cp dist/validatarr-windows-latest/validatarr.exe release/validatarr-windows.exe
           ls -la release
 
-      - uses: softprops/action-gh-release@v2
+      - uses: softprops/action-gh-release@v3
         with:
           tag_name: ${{ inputs.version }}
           name: ${{ inputs.version }}
