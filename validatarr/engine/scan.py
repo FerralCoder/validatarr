@@ -15,7 +15,7 @@ from __future__ import annotations
 import subprocess
 from pathlib import Path
 
-from validatarr.engine import state
+from validatarr.engine import paths, state
 from validatarr.engine.config import AppConfig
 from validatarr.engine.integrity import MEDIA_EXTENSIONS
 from validatarr.engine.models import Mode, OptInFolder, PlanEntry, PlanEntryStatus
@@ -45,13 +45,22 @@ def build_plan(
     config: AppConfig | None = None,
     base_dir: Path | None = None,
     ffprobe_path: str = "ffprobe",
+    allowed_roots: list[str] | None = None,
 ) -> list[PlanEntry]:
     """(Re)builds a folder's plan from what's actually on disk right now.
 
     A file that fails to probe at all (not a media file, or genuinely
     unreadable) still gets a `failed` entry rather than aborting the
     whole scan — one bad file shouldn't hide every other file's plan.
+
+    Raises `ValueError` (mapped to a 400 by the API route) if `folder`
+    isn't within one of `allowed_roots` — the real fix for the CodeQL
+    `py/path-injection` finding here, not a dismissed alert (docs/
+    design/security.md §1a, `validatarr/engine/paths.py`). An empty/
+    unset `allowed_roots` rejects every folder rather than allowing
+    anything, matching `resolve_within`'s own fail-closed contract.
     """
+    paths.resolve_within(folder, allowed_roots or [])
     config = config or AppConfig()
     opt_in = _opt_in_for(folder, state.load_opt_in_folders(base_dir))
     held_by_path = {h.path: h for h in state.remove_stale_held_files(base_dir)}

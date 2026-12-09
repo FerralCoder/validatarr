@@ -132,15 +132,22 @@ reviewable:
   use the media server's API directly" model.
 
   **Not wired into `scan.build_plan` or manual-import in this PR** —
-  neither exists yet on this branch; they're on the separate,
-  not-yet-rebased `feature/folder-scan-plan-building`/
-  `feature/manual-import-write-path` stack (PRs #7/#8). The actual
-  call-site enforcement (`scan.build_plan` constrained to the live-
-  fetched root union; manual-import's folder constrained to
-  `staging_path`) happens as part of rebasing those onto this security
-  stack's `main`, described next — that's also where the CodeQL alert
-  should actually clear, since the rebase is what puts a real check in
-  front of the flagged `Path(folder).rglob(...)` call.
+  neither existed yet on this branch; they were on the separate
+  `feature/folder-scan-plan-building`/`feature/manual-import-write-path`
+  stack (PRs #7/#8). The actual call-site enforcement landed as part of
+  rebasing #7 onto this security stack: `scan.build_plan` takes an
+  `allowed_roots` parameter and calls `resolve_within(folder,
+  allowed_roots)` before the walk, raising `ValueError` (mapped to a 400
+  by `POST /api/jobs`) on a folder outside every active service's
+  reported roots; the route computes `allowed_roots` live, once per
+  call, from whichever of Sonarr/Radarr/Jellyfin are active. This
+  replaced — not supplemented — the two-commit "suppress the false
+  positive" attempt #7 had originally shipped with (an `lgtm[...]` tag
+  that didn't work, then just the comment with no real check); per the
+  standing rule in `AGENTS.md` against suppressing a scanning alert
+  instead of fixing it, that history was dropped rather than kept
+  alongside the real fix. Manual-import's folder constrained to
+  `staging_path` lands the same way when #8 gets its own rebase.
 
 Scoped to Sonarr/Radarr/Jellyfin, as already in `AppConfig` — kept in
 mind for extensibility (Whisparr/Lidarr/etc.), but no Whisparr-named
