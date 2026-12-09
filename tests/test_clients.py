@@ -66,6 +66,42 @@ async def test_sonarr_remote_path_mappings() -> None:
 
 
 @pytest.mark.asyncio
+async def test_sonarr_get_root_folders_returns_just_the_paths() -> None:
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        return httpx2.Response(200, json=[{"id": 1, "path": "/media/TV"}])
+
+    client = SonarrClient("http://host:8989", "k", http_client=_mock_client(handler))
+    assert await client.get_root_folders() == ["/media/TV"]
+    await client.aclose()
+
+
+@pytest.mark.asyncio
+async def test_radarr_get_root_folders_returns_just_the_paths() -> None:
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        return httpx2.Response(200, json=[{"id": 1, "path": "/media/Movies"}])
+
+    client = RadarrClient("http://host:7878", "k", http_client=_mock_client(handler))
+    assert await client.get_root_folders() == ["/media/Movies"]
+    await client.aclose()
+
+
+@pytest.mark.asyncio
+async def test_jellyfin_get_library_paths_flattens_across_libraries() -> None:
+    libraries = [
+        {"Name": "TV", "Locations": ["/media/TV"]},
+        {"Name": "Movies", "Locations": ["/media/Movies", "/media/Movies4K"]},
+    ]
+
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        return httpx2.Response(200, json=libraries)
+
+    client = JellyfinClient("http://host:8096", "k", http_client=_mock_client(handler))
+    paths = await client.get_library_paths()
+    assert paths == ["/media/TV", "/media/Movies", "/media/Movies4K"]
+    await client.aclose()
+
+
+@pytest.mark.asyncio
 async def test_jellyfin_uses_mediabrowser_authorization_header_not_legacy() -> None:
     # The real, confirmed finding: X-Emby-Token and ?api_key= are both
     # rejected on this version; only the Authorization header works.

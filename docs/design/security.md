@@ -120,18 +120,27 @@ reviewable:
   against `http://testserver`, since the former string literally starts
   with the latter.
 - **PR #3 — the path allowlist** (`security/path-allowlist`, based on
-  PR #2). The actual fix for the CodeQL `py/path-injection` finding on
-  the folder-scan PR: `validatarr/engine/paths.py`'s `resolve_within()`
-  constrains `scan.build_plan`'s folder to the live-fetched union of
-  every active service's reported roots (new `SonarrClient
-  .get_root_folders()`/`RadarrClient.get_root_folders()` via
-  `GET /api/v3/rootfolder`, `JellyfinClient.get_library_paths()` via
-  `GET /Library/VirtualFolders` — load-bearing for Jellyfin-only setups,
-  not a stretch goal), and constrains manual-import's folder to the
-  single configured `staging_path`. Not a hand-maintained list — derived
-  from whichever services are actually active, per the "operate through
-  the *arrs when they exist, otherwise use the media server's API
-  directly" model.
+  PR #2, landed). Builds the actual fix for the CodeQL
+  `py/path-injection` finding on the folder-scan PR:
+  `validatarr/engine/paths.py`'s `resolve_within()`, plus the new
+  `SonarrClient.get_root_folders()`/`RadarrClient.get_root_folders()`
+  (`GET /api/v3/rootfolder`) and `JellyfinClient.get_library_paths()`
+  (`GET /Library/VirtualFolders` — load-bearing for Jellyfin-only
+  setups, not a stretch goal) these allowlists are unioned from. Not a
+  hand-maintained list — derived from whichever services are actually
+  active, per the "operate through the *arrs when they exist, otherwise
+  use the media server's API directly" model.
+
+  **Not wired into `scan.build_plan` or manual-import in this PR** —
+  neither exists yet on this branch; they're on the separate,
+  not-yet-rebased `feature/folder-scan-plan-building`/
+  `feature/manual-import-write-path` stack (PRs #7/#8). The actual
+  call-site enforcement (`scan.build_plan` constrained to the live-
+  fetched root union; manual-import's folder constrained to
+  `staging_path`) happens as part of rebasing those onto this security
+  stack's `main`, described next — that's also where the CodeQL alert
+  should actually clear, since the rebase is what puts a real check in
+  front of the flagged `Path(folder).rglob(...)` call.
 
 Scoped to Sonarr/Radarr/Jellyfin, as already in `AppConfig` — kept in
 mind for extensibility (Whisparr/Lidarr/etc.), but no Whisparr-named
