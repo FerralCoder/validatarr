@@ -258,8 +258,12 @@ def create_app(
         errors = []
         if not (jellyfin_enabled and jellyfin_url and jellyfin_api_key):
             errors.append("Jellyfin must be enabled, with a URL and API key, to continue.")
-        if not staging_path:
-            errors.append("A staging area path is required.")
+        sonarr_active = sonarr_enabled and sonarr_url and sonarr_api_key
+        radarr_active = radarr_enabled and radarr_url and radarr_api_key
+        if (sonarr_active or radarr_active) and not staging_path:
+            errors.append(
+                "A staging area path is required when Sonarr or Radarr is enabled."
+            )
         if new_password and not auth.verify_password(
             current_password, config.engine.auth_password_hash or ""
         ):
@@ -285,7 +289,7 @@ def create_app(
         config.radarr.enabled = radarr_enabled
         config.radarr.url = radarr_url
         config.radarr.api_key = radarr_api_key
-        config.engine.staging_path = staging_path
+        config.engine.staging_path = staging_path or None
         config.engine.ffmpeg_path = ffmpeg_path_override or None
         config.engine.ffprobe_path = ffprobe_path_override or None
         if new_password:

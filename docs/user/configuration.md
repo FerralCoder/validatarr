@@ -58,7 +58,9 @@ Structure:
   missing `libx265`).
 - `engine.staging_path` is the one folder manual-import operations are
   allowed to point at — set once during setup, editable from the Settings
-  page afterward.
+  page afterward. Only required when Sonarr or Radarr is enabled, since
+  manual-import is the only feature that uses it; leave it `null` in a
+  Jellyfin-only setup.
 - `engine.local_token` is generated automatically on first run — a random
   value every local caller (the GUI page, the MCP server) must present on
   every API call, since binding to `127.0.0.1` alone doesn't stop another
@@ -81,11 +83,12 @@ until that's done. From there, log in (`/auth/login`) whenever the
 session expires or after a restart. Once logged in, the Settings page
 (`/setup`) is where `sonarr`/`radarr`/`jellyfin`/`engine` are actually
 edited — hand-editing `config.json` is no longer the only way. Jellyfin's
-URL, API key, and "enabled" checkbox, plus a staging area path, are
-required to leave the dashboard's "setup isn't complete" state; Sonarr and
-Radarr are optional. Saving writes the file and immediately pushes the new
-values to the running engine, so nothing needs to be restarted. Changing
-the admin password from the Settings page requires entering the current
+URL, API key, and "enabled" checkbox are required to leave the dashboard's
+"setup isn't complete" state; Sonarr and Radarr are optional, and a
+staging area path is only required once either of them is enabled.
+Saving writes the file and immediately pushes the new values to the
+running engine, so nothing needs to be restarted. Changing the admin
+password from the Settings page requires entering the current
 one first.
 
 ## Notes

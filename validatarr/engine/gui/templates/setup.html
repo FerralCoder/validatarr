@@ -24,6 +24,10 @@
   <form method="post" action="/setup">
     <section>
       <h2>Jellyfin (required)</h2>
+      <p>The media server Validatarr reads libraries from. Must be enabled,
+      with a URL and API key, before anything else here works — nothing
+      else in Validatarr makes sense without a media server to point at.
+      Find the API key at Jellyfin's Dashboard → API Keys.</p>
       <label><input type="checkbox" name="jellyfin_enabled" {% if config.jellyfin.enabled %}checked{% endif %}> Enabled</label><br>
       <label>URL <input type="text" name="jellyfin_url" value="{{ config.jellyfin.url }}"></label><br>
       <label>API key <input type="text" name="jellyfin_api_key" value="{{ config.jellyfin.api_key }}"></label>
@@ -31,6 +35,12 @@
 
     <section>
       <h2>Sonarr (optional)</h2>
+      <p>Enable this only if you run Sonarr for TV. Lets Validatarr use
+      Sonarr's own "manual import" to move matched files out of the
+      staging area below, in addition to scanning Sonarr's regular
+      library folders. Leave disabled if you don't run it — nothing else
+      here requires it. Find the API key at Sonarr's Settings → General
+      → Security.</p>
       <label><input type="checkbox" name="sonarr_enabled" {% if config.sonarr.enabled %}checked{% endif %}> Enabled</label><br>
       <label>URL <input type="text" name="sonarr_url" value="{{ config.sonarr.url }}"></label><br>
       <label>API key <input type="text" name="sonarr_api_key" value="{{ config.sonarr.api_key }}"></label>
@@ -38,6 +48,8 @@
 
     <section>
       <h2>Radarr (optional)</h2>
+      <p>Same as Sonarr above, for movies. Leave disabled if you don't run
+      it. Find the API key at Radarr's Settings → General → Security.</p>
       <label><input type="checkbox" name="radarr_enabled" {% if config.radarr.enabled %}checked{% endif %}> Enabled</label><br>
       <label>URL <input type="text" name="radarr_url" value="{{ config.radarr.url }}"></label><br>
       <label>API key <input type="text" name="radarr_api_key" value="{{ config.radarr.api_key }}"></label>
@@ -45,6 +57,12 @@
 
     <section>
       <h2>Staging area</h2>
+      <p>The one folder manual-import operations are allowed to point at —
+      required only if Sonarr or Radarr is enabled above, since that's the
+      only feature that uses it; leave blank otherwise. Needs to be a path
+      Sonarr/Radarr itself can also see (the same host, or the same
+      container mount), since the actual file move happens on their side,
+      not Validatarr's.</p>
       <label>Path <input type="text" name="staging_path" value="{{ config.engine.staging_path or '' }}"></label>
     </section>
 

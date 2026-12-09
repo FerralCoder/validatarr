@@ -260,11 +260,47 @@ def test_setup_page_reachable_with_a_session(tmp_path: Path) -> None:
     assert client.get("/setup").status_code == 200
 
 
-def test_setup_save_requires_jellyfin_and_staging_path(app_and_client: TestClient) -> None:
+def test_setup_save_requires_jellyfin(app_and_client: TestClient) -> None:
     response = app_and_client.post("/setup", data={}, headers=_auth_headers())
     assert response.status_code == 400
     assert "Jellyfin" in response.text
-    assert "staging" in response.text.lower()
+    # No Sonarr/Radarr enabled above, so the staging-path error shouldn't
+    # fire here — it exists only to guard manual-import's allowlist.
+    assert "staging area path is required" not in response.text.lower()
+
+
+def test_setup_save_requires_staging_path_when_sonarr_enabled(
+    app_and_client: TestClient,
+) -> None:
+    response = app_and_client.post(
+        "/setup",
+        data={
+            "jellyfin_enabled": "on",
+            "jellyfin_url": "http://jelly:8096",
+            "jellyfin_api_key": "jk",
+            "sonarr_enabled": "on",
+            "sonarr_url": "http://sonarr:8989",
+            "sonarr_api_key": "sk",
+        },
+        headers=_auth_headers(),
+    )
+    assert response.status_code == 400
+    assert "staging area path is required" in response.text.lower()
+
+
+def test_setup_save_without_arr_does_not_require_staging_path(
+    app_and_client: TestClient,
+) -> None:
+    response = app_and_client.post(
+        "/setup",
+        data={
+            "jellyfin_enabled": "on",
+            "jellyfin_url": "http://jelly:8096",
+            "jellyfin_api_key": "jk",
+        },
+        headers=_auth_headers(),
+    )
+    assert response.status_code == 200
 
 
 def test_setup_save_persists_and_takes_effect_without_restart(tmp_path: Path) -> None:
