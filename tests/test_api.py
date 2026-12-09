@@ -596,6 +596,32 @@ def test_import_preview_outside_staging_path_is_400(tmp_path: Path) -> None:
     assert response.status_code == 400
 
 
+def test_import_preview_with_unresolvable_folder_is_400_not_500(tmp_path: Path) -> None:
+    # A symlink loop makes Path.resolve() raise OSError, not ValueError
+    # — the route must catch that too, or a pathological folder string
+    # surfaces as an unhandled 500 instead of a clean 400.
+    staging = tmp_path / "staging"
+    staging.mkdir()
+    loop_a = staging / "loop_a"
+    loop_b = staging / "loop_b"
+    loop_a.symlink_to(loop_b, target_is_directory=True)
+    loop_b.symlink_to(loop_a, target_is_directory=True)
+
+    config = AppConfig(
+        engine=EngineConfig(local_token="tok", staging_path=str(staging)),
+        sonarr=ServiceConfig(url="http://host:8989", api_key="sonarrkey"),
+    )
+    app = create_app(config, base_dir=tmp_path)
+    client = TestClient(app)
+
+    response = client.post(
+        "/api/sonarr/import/preview",
+        json={"folder": str(loop_a / "x")},
+        headers={"X-Validatarr-Token": "tok"},
+    )
+    assert response.status_code == 400
+
+
 def test_import_preview_and_confirm_round_trip(tmp_path: Path) -> None:
     call_log = []
 
