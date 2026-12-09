@@ -17,9 +17,15 @@ Structure:
 
 ```json
 {
-  "sonarr":   { "url": "http://<host>:8989", "api_key": "...", "enabled": false },
-  "radarr":   { "url": "http://<host>:7878", "api_key": "...", "enabled": false },
-  "jellyfin": { "url": "http://<host>:8096", "api_key": "...", "enabled": true },
+  "sonarr":   {
+    "url": "http://<host>:8989", "api_key": "...", "enabled": false
+  },
+  "radarr":   {
+    "url": "http://<host>:7878", "api_key": "...", "enabled": false
+  },
+  "jellyfin": {
+    "url": "http://<host>:8096", "api_key": "...", "enabled": true
+  },
   "engine":   {
     "port": 8787,
     "ffmpeg_path": null,
