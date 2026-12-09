@@ -59,14 +59,21 @@ def build_plan(
     design/security.md §1a, `validatarr/engine/paths.py`). An empty/
     unset `allowed_roots` rejects every folder rather than allowing
     anything, matching `resolve_within`'s own fail-closed contract.
+
+    Walks `resolved_folder` (resolve_within's own return value) rather
+    than re-deriving a path from the raw `folder` string — CodeQL's
+    taint tracking doesn't treat a validator called only for its
+    exception as a sanitizing barrier on a variable used again
+    afterwards; walking its actual return value gives it (and any
+    reader) a real, explicit data-flow edge from validated to used.
     """
-    paths.resolve_within(folder, allowed_roots or [])
+    resolved_folder = paths.resolve_within(folder, allowed_roots or [])
     config = config or AppConfig()
     opt_in = _opt_in_for(folder, state.load_opt_in_folders(base_dir))
     held_by_path = {h.path: h for h in state.remove_stale_held_files(base_dir)}
 
     entries: list[PlanEntry] = []
-    for path in sorted(Path(folder).rglob("*")):
+    for path in sorted(resolved_folder.rglob("*")):
         if not path.is_file() or path.suffix.lower() not in MEDIA_EXTENSIONS:
             continue
 
