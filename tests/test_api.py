@@ -7,6 +7,7 @@ synthetic clip for the one end-to-end test.
 from __future__ import annotations
 
 import subprocess
+import sys
 import time
 from pathlib import Path
 
@@ -565,3 +566,122 @@ def test_start_job_runs_to_completion_end_to_end(tmp_path: Path) -> None:
     assert final_status["status"] == "completed"
     assert final_status["entries"][0]["status"] == "checked"
     assert final_status["progress"]["files"]["pct"] == 100.0
+
+
+# --- Sonarr/Radarr manual import: preview/confirm --------------------
+
+
+def test_import_preview_without_sonarr_configured_is_400(app_and_client: TestClient) -> None:
+    response = app_and_client.post(
+        "/api/sonarr/import/preview", json={"folder": "/staging"}, headers=_auth_headers()
+    )
+    assert response.status_code == 400
+
+
+def test_import_preview_outside_staging_path_is_400(tmp_path: Path) -> None:
+    # The import-preview allowlist is just the configured staging area,
+    # not the *arr root-folder union build_plan uses — a folder outside
+    # it must be rejected even with a fully-configured Sonarr.
+    config = AppConfig(
+        engine=EngineConfig(local_token="tok", staging_path=str(tmp_path / "staging")),
+        sonarr=ServiceConfig(url="http://host:8989", api_key="sonarrkey"),
+    )
+    app = create_app(config, base_dir=tmp_path)
+    client = TestClient(app)
+
+    response = client.post(
+        "/api/sonarr/import/preview",
+        json={"folder": str(tmp_path / "elsewhere")},
+        headers={"X-Validatarr-Token": "tok"},
+    )
+    assert response.status_code == 400
+
+
+@pytest.mark.skipif(
+    sys.platform == "win32",
+    reason=(
+        "Confirmed on windows-latest CI (PR #8, run 48238230877): this "
+        "two-node symlink loop doesn't make Path.resolve() raise at all "
+        "on Windows, so the request proceeds past the allowlist check "
+        "instead of 400ing — see the matching skip in tests/test_paths.py."
+    ),
+)
+def test_import_preview_with_unresolvable_folder_is_400_not_500(tmp_path: Path) -> None:
+    # A symlink loop makes Path.resolve() raise RuntimeError, not
+    # ValueError — resolve_within normalizes that to ValueError so the
+    # route's existing `except ValueError` catches it too, instead of a
+    # pathological folder string surfacing as an unhandled 500.
+    staging = tmp_path / "staging"
+    staging.mkdir()
+    loop_a = staging / "loop_a"
+    loop_b = staging / "loop_b"
+    loop_a.symlink_to(loop_b, target_is_directory=True)
+    loop_b.symlink_to(loop_a, target_is_directory=True)
+
+    config = AppConfig(
+        engine=EngineConfig(local_token="tok", staging_path=str(staging)),
+        sonarr=ServiceConfig(url="http://host:8989", api_key="sonarrkey"),
+    )
+    app = create_app(config, base_dir=tmp_path)
+    client = TestClient(app)
+
+    response = client.post(
+        "/api/sonarr/import/preview",
+        json={"folder": str(loop_a / "x")},
+        headers={"X-Validatarr-Token": "tok"},
+    )
+    assert response.status_code == 400
+
+
+def test_import_preview_and_confirm_round_trip(tmp_path: Path) -> None:
+    call_log = []
+
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        call_log.append(request.url.path)
+        if request.url.path == "/api/v3/manualimport":
+            assert request.headers.get("x-api-key") == "sonarrkey"
+            return httpx2.Response(200, json=[{"path": "/staging/ep1.mkv"}])
+        if request.url.path == "/api/v3/command":
+            return httpx2.Response(200, json={"id": 1, "status": "completed"})
+        return httpx2.Response(200, json={"id": 1, "status": "completed"})
+
+    config = AppConfig(
+        engine=EngineConfig(local_token="tok", staging_path="/staging"),
+        sonarr=ServiceConfig(url="http://host:8989", api_key="sonarrkey"),
+    )
+    app = create_app(
+        config,
+        base_dir=tmp_path,
+        sonarr_transport=httpx2.MockTransport(handler),
+    )
+    client = TestClient(app)
+    headers = {"X-Validatarr-Token": "tok"}
+
+    preview = client.post(
+        "/api/sonarr/import/preview", json={"folder": "/staging"}, headers=headers
+    )
+    assert preview.status_code == 200
+    body = preview.json()
+    assert body["files"] == [{"path": "/staging/ep1.mkv"}]
+    token = body["token"]
+
+    confirmed = client.post("/api/sonarr/import/confirm", json={"token": token}, headers=headers)
+    assert confirmed.status_code == 200
+    assert confirmed.json()["status"] == "completed"
+
+
+def test_import_confirm_unknown_token_is_404(tmp_path: Path) -> None:
+    config = AppConfig(
+        engine=EngineConfig(local_token="tok"),
+        radarr=ServiceConfig(url="http://host:7878", api_key="radarrkey"),
+    )
+    app = create_app(
+        config,
+        base_dir=tmp_path,
+        radarr_transport=httpx2.MockTransport(lambda r: httpx2.Response(500)),
+    )
+    client = TestClient(app)
+    headers = {"X-Validatarr-Token": "tok"}
+
+    response = client.post("/api/radarr/import/confirm", json={"token": "bogus"}, headers=headers)
+    assert response.status_code == 404

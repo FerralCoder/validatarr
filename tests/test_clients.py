@@ -8,6 +8,7 @@ docs/design/service-integration.md, not just the API docs.
 
 from __future__ import annotations
 
+import json
 from collections.abc import Callable
 
 import httpx2
@@ -76,12 +77,84 @@ async def test_sonarr_get_root_folders_returns_just_the_paths() -> None:
 
 
 @pytest.mark.asyncio
+async def test_sonarr_manual_import_scan_sends_folder_as_query_param() -> None:
+    seen_params = {}
+
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        seen_params.update(request.url.params)
+        return httpx2.Response(200, json=[{"path": "/staging/ep1.mkv"}])
+
+    client = SonarrClient("http://host:8989", "k", http_client=_mock_client(handler))
+    files = await client.manual_import_scan("/staging")
+    assert files == [{"path": "/staging/ep1.mkv"}]
+    assert seen_params.get("folder") == "/staging"
+    await client.aclose()
+
+
+@pytest.mark.asyncio
 async def test_radarr_get_root_folders_returns_just_the_paths() -> None:
     def handler(request: httpx2.Request) -> httpx2.Response:
         return httpx2.Response(200, json=[{"id": 1, "path": "/media/Movies"}])
 
     client = RadarrClient("http://host:7878", "k", http_client=_mock_client(handler))
     assert await client.get_root_folders() == ["/media/Movies"]
+    await client.aclose()
+
+
+@pytest.mark.asyncio
+async def test_sonarr_execute_manual_import_posts_command() -> None:
+    seen_body = {}
+
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        seen_body.update(json.loads(request.content))
+        return httpx2.Response(200, json={"id": 42, "status": "started"})
+
+    client = SonarrClient("http://host:8989", "k", http_client=_mock_client(handler))
+    command = await client.execute_manual_import([{"path": "/staging/ep1.mkv"}])
+    assert command == {"id": 42, "status": "started"}
+    assert seen_body == {
+        "name": "ManualImport",
+        "files": [{"path": "/staging/ep1.mkv"}],
+        "importMode": "move",
+    }
+    await client.aclose()
+
+
+@pytest.mark.asyncio
+async def test_sonarr_get_command_fetches_by_id() -> None:
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        assert request.url.path == "/api/v3/command/42"
+        return httpx2.Response(200, json={"id": 42, "status": "completed"})
+
+    client = SonarrClient("http://host:8989", "k", http_client=_mock_client(handler))
+    command = await client.get_command(42)
+    assert command["status"] == "completed"
+    await client.aclose()
+
+
+@pytest.mark.asyncio
+async def test_radarr_manual_import_scan_sends_folder_as_query_param() -> None:
+    seen_params = {}
+
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        seen_params.update(request.url.params)
+        return httpx2.Response(200, json=[{"path": "/staging/movie.mkv"}])
+
+    client = RadarrClient("http://host:7878", "k", http_client=_mock_client(handler))
+    files = await client.manual_import_scan("/staging")
+    assert files == [{"path": "/staging/movie.mkv"}]
+    assert seen_params.get("folder") == "/staging"
+    await client.aclose()
+
+
+@pytest.mark.asyncio
+async def test_radarr_execute_manual_import_posts_command() -> None:
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        return httpx2.Response(200, json={"id": 7, "status": "queued"})
+
+    client = RadarrClient("http://host:7878", "k", http_client=_mock_client(handler))
+    command = await client.execute_manual_import([{"path": "/staging/movie.mkv"}], "copy")
+    assert command == {"id": 7, "status": "queued"}
     await client.aclose()
 
 

@@ -6,6 +6,7 @@ security.md 1a, PR #3).
 from __future__ import annotations
 
 import os
+import sys
 from pathlib import Path
 
 import pytest
@@ -53,6 +54,35 @@ def test_a_symlink_escaping_the_allowed_root_is_rejected(tmp_path: Path) -> None
     escape.symlink_to(outside, target_is_directory=True)
     with pytest.raises(ValueError):
         resolve_within(str(escape), [str(allowed)])
+
+
+@pytest.mark.skipif(
+    sys.platform == "win32",
+    reason=(
+        "Confirmed on windows-latest CI (PR #8, run 48238230877): this "
+        "two-node symlink loop doesn't make Path.resolve() raise at all "
+        "on Windows, unlike POSIX's ELOOP. Whether that's because "
+        "Windows' reparse-point resolution caps depth without erroring, "
+        "or something else, is unconfirmed — the RuntimeError-wrapping "
+        "behavior this test guards against is a POSIX-pathlib quirk "
+        "either way, so there's nothing platform-specific to assert here."
+    ),
+)
+def test_a_symlink_loop_raises_valueerror_not_runtimeerror(tmp_path: Path) -> None:
+    # resolve() itself does a real filesystem walk before the allowlist
+    # loop ever runs, and wraps ELOOP in RuntimeError (not OSError) —
+    # normalized to ValueError here so callers (validatarr/engine/api/
+    # main.py's create_job/import_preview routes) only ever need to
+    # catch one exception type for any problem with `folder`, instead
+    # of also knowing about that pathlib quirk.
+    allowed = tmp_path / "allowed"
+    allowed.mkdir()
+    loop_a = allowed / "loop_a"
+    loop_b = allowed / "loop_b"
+    loop_a.symlink_to(loop_b, target_is_directory=True)
+    loop_b.symlink_to(loop_a, target_is_directory=True)
+    with pytest.raises(ValueError):
+        resolve_within(str(loop_a / "x"), [str(allowed)])
 
 
 def test_comparison_is_case_insensitive_on_windows(tmp_path: Path, monkeypatch) -> None:

@@ -31,9 +31,17 @@ def resolve_within(folder: str, allowed_roots: list[str]) -> Path:
     Raises `ValueError` if `folder` isn't inside any allowed root —
     including when `allowed_roots` is empty, which is the correct
     fail-closed default rather than treating "nothing configured" as
-    "anything goes."
+    "anything goes." Also raises `ValueError` (never a bare `OSError`/
+    `RuntimeError`) for a `folder` that can't be resolved at all, e.g.
+    a symlink loop — `Path.resolve()` wraps that case in `RuntimeError`
+    rather than `OSError`, an easy case for a caller's `except OSError`
+    to miss, so it's normalized here instead of leaving every caller to
+    know about that pathlib quirk.
     """
-    resolved = Path(folder).resolve()
+    try:
+        resolved = Path(folder).resolve()
+    except (OSError, RuntimeError) as exc:
+        raise ValueError(f"{folder!r} could not be resolved: {exc}") from exc
     resolved_cased = os.path.normcase(str(resolved))
     for root in allowed_roots:
         root_resolved_cased = os.path.normcase(str(Path(root).resolve()))
