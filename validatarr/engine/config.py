@@ -26,9 +26,17 @@ class ServiceConfig(BaseModel):
 
     url: str = ""
     api_key: str = ""
+    enabled: bool = False
 
     def is_configured(self) -> bool:
         return bool(self.url and self.api_key)
+
+    def is_active(self) -> bool:
+        """Configured *and* switched on — the setup page's "enabled"
+        checkbox is independent of having a url+key saved, so a service
+        can be fully configured but temporarily turned off.
+        """
+        return self.enabled and self.is_configured()
 
 
 class EngineConfig(BaseModel):
@@ -38,6 +46,8 @@ class EngineConfig(BaseModel):
     ffmpeg_path: str | None = None
     ffprobe_path: str | None = None
     local_token: str | None = None
+    staging_path: str | None = None
+    auth_password_hash: str | None = None
 
 
 class AppConfig(BaseModel):
@@ -49,17 +59,17 @@ class AppConfig(BaseModel):
     engine: EngineConfig = Field(default_factory=EngineConfig)
 
     def is_fully_configured(self) -> bool:
-        """Whether every required service has a url+api_key set.
+        """Whether the setup wizard's minimum has been met.
 
-        Used by the GUI to decide whether to show the setup form instead
-        of the normal dashboard (docs/user/configuration.md, "Setting it
-        up").
+        A media server (today, just Jellyfin — more may be supported
+        later) is the one required piece; Sonarr/Radarr are optional
+        additions a user may or may not run. A staging path is also
+        required, since manual-import needs somewhere to validate
+        against. Used by the GUI to decide whether to show the setup
+        form instead of the normal dashboard (docs/user/configuration.md,
+        "Setting it up").
         """
-        return (
-            self.sonarr.is_configured()
-            and self.radarr.is_configured()
-            and self.jellyfin.is_configured()
-        )
+        return self.jellyfin.is_active() and bool(self.engine.staging_path)
 
     def masked(self) -> dict:
         """A dict safe to return from GET /api/config or log.
@@ -76,6 +86,7 @@ class AppConfig(BaseModel):
             if isinstance(value, ServiceConfig):
                 data[field_name]["api_key"] = _mask(data[field_name]["api_key"])
         data["engine"]["local_token"] = _mask(data["engine"]["local_token"])
+        data["engine"]["auth_password_hash"] = _mask(data["engine"]["auth_password_hash"])
         return data
 
 

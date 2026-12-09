@@ -15,6 +15,11 @@
 -->
 <body hx-headers='{"X-Validatarr-Token": "{{ local_token }}"}'>
   <h1>Validatarr</h1>
+  <p><a href="/setup">Settings</a></p>
+
+  {% if not fully_configured %}
+  <p><strong>Setup isn't complete yet.</strong> <a href="/setup">Finish setup</a>.</p>
+  {% endif %}
 
   <section>
     <h2>Jobs</h2>
