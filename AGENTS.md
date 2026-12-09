@@ -26,6 +26,12 @@ For the project's architecture and design rationale, start at
   diagnostics hook firing — actively run the relevant linter (e.g.
   `npx -y markdownlint-cli2 "<glob>"` for Markdown) on anything you write or
   edit, and fix what it reports.
+- **Never suppress a security or code-scanning alert (CodeQL, Dependabot,
+  etc.) to make it go away.** No inline suppression comments, no dismissing
+  it via the API, no other way of silencing it without addressing the
+  underlying issue. For any such alert, either fix the real problem, or lay
+  out the justification for the user so *they* can dismiss it themselves —
+  dismissal is their call, not something to do unasked or on their behalf.
 
 ## Platform support
 
